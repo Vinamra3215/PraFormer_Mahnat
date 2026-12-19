@@ -1,0 +1,25 @@
+{
+  "script": "experiments/t1_synthetic/optuna_tune_1to8.py (driver: run_optuna_pipeline.sh)",
+  "sampler": "TPE (seed 42, 8 startup trials)",
+  "pruner": "MedianPruner(n_startup_trials=5, n_warmup_steps=1)",
+  "trials": 24,
+  "epochs_per_trial": 4,
+  "train_subset": "random 20% of 1-8 train (3,168 pairs)",
+  "objective": "best PSNR on full 1-8 val (2,160); test never used",
+  "baseline_trial_0": {
+    "lr": 0.0002,
+    "weight_decay": 0.0001,
+    "edge_w": 0.15,
+    "ssim_w": 0.4,
+    "lpips_w": 0.05,
+    "grad_accum": 4
+  },
+  "search_space": {
+    "lr": "loguniform[5e-5, 1e-3]",
+    "weight_decay": "loguniform[1e-6, 1e-2]",
+    "edge_w": "uniform[0, 0.3]",
+    "ssim_w": "uniform[0.1, 0.8]",
+    "lpips_w": "uniform[0, 0.15]",
+    "grad_accum": "{2, 4, 8}"
+  }
+}

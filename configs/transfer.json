@@ -1,0 +1,100 @@
+{
+  "real_loo_1to2": {
+    "script": "experiments/real_loo_1to2/run_loo_optuna.py --mode {zs,fs,ft} --gpu N",
+    "data": "processed_loo 5,376 / 720 / 1,488",
+    "zero_shot": "Optuna T1 checkpoint (epoch 65), no training",
+    "few_shot": {
+      "init": "Optuna T1 checkpoint",
+      "train": "10% of LOO train (537)",
+      "val": "10% of LOO val (72)",
+      "epochs": 15,
+      "lr": 5e-05,
+      "warmup_epochs": 2,
+      "early_stopping": "none"
+    },
+    "full_train": {
+      "init": "random",
+      "train": "all LOO train",
+      "val": "all LOO val",
+      "max_epochs": 100,
+      "lr": 0.0006462962873044856,
+      "warmup_epochs": 5,
+      "early_stopping": {
+        "patience": 20
+      }
+    },
+    "shared": {
+      "weight_decay": 0.0025673545130057303,
+      "grad_accum": 2,
+      "batch_size": 2,
+      "loss": "AdaptiveBandLoss with the Optuna loss weights"
+    }
+  },
+  "t1_to_t2": {
+    "scripts": [
+      "experiments/t1_to_t2/run_t2_zs_fs.py",
+      "experiments/t1_to_t2/run_t2_fulltrain.py"
+    ],
+    "data": "1-8_T2_pairs_corrected_single",
+    "few_shot": {
+      "train": "10% of T2 train (1,584)",
+      "val": "10% of T2 val (216)",
+      "epochs": 15,
+      "optimizer": {
+        "type": "AdamW",
+        "lr": 0.0002,
+        "weight_decay": 0.0001
+      },
+      "batch_size": 2
+    },
+    "full_train": {
+      "init": "T1 checkpoint",
+      "epochs": 50,
+      "optimizer": {
+        "type": "AdamW",
+        "lr": 0.0002,
+        "weight_decay": 0.0001
+      },
+      "scheduler": "ReduceLROnPlateau(max, patience 8, factor 0.5)",
+      "early_stopping": {
+        "patience": 25
+      },
+      "amp": "fp16",
+      "grad_clip": 1.0
+    },
+    "loss": "L1 1.0 + SSIM 0.4 + Sobel edge 0.15 + LPIPS 0.05 (image domain only)"
+  },
+  "knee": {
+    "script": "experiments/knee/run_knee_cross_organ.py",
+    "data": "1-8_pairs_knee_mri 72,776 / 10,712 / 20,256",
+    "few_shot": {
+      "train": "10% of knee train (7,277)",
+      "val": "10% of knee val (1,071)",
+      "epochs": 15,
+      "optimizer": {
+        "type": "AdamW",
+        "lr": 2e-05,
+        "weight_decay": 0.0001
+      },
+      "scheduler": "ReduceLROnPlateau(max, patience 5, factor 0.5)",
+      "batch_size": 2
+    },
+    "loss": "L1 1.0 + SSIM 0.4 + Sobel edge 0.15 + LPIPS 0.05 (image domain only)"
+  },
+  "segmentation": {
+    "segresnet_training": "experiments/segmentation/seg_t1ce_experiment.py --phase seg (segmenter is frozen afterwards)",
+    "denoiser_finetune_and_eval": "experiments/segmentation/seg_t1ce_downstream.py --models <names> --ft_pct 0.05 --ft_epochs 15",
+    "table_with_std": "experiments/segmentation/eval_with_std.py",
+    "finetune": {
+      "patients": "5% of train (44)",
+      "loss": "L1",
+      "optimizer": {
+        "type": "AdamW",
+        "lr": 5e-05,
+        "weight_decay": 1e-05
+      },
+      "epochs": 15
+    },
+    "evaluation_noise": "Rician sigma = 0.08 on [0,1] slices; BraTS split 882 / 126 / 253 patients"
+  }
+}

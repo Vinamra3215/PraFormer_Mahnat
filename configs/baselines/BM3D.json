@@ -1,0 +1,7 @@
+{
+  "method": "BM3D",
+  "script": "experiments/baselines/BM3D/eval_bm3d.py",
+  "training": "none",
+  "bm3d": "bm3d package, stage_arg=ALL_STAGES, sigma_psd estimated per slice (see script)",
+  "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images"
+}

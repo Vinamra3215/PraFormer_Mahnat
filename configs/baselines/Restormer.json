@@ -1,0 +1,56 @@
+{
+  "method": "Restormer",
+  "script": "experiments/baselines/Restormer/run_restormer_pipeline.py",
+  "architecture": "experiments/baselines/Restormer/",
+  "data": "1-8_pairs_corrected_single",
+  "tuning": {
+    "sampler": "Optuna TPE",
+    "trials": 15,
+    "objective": "val PSNR on full 1-8 val",
+    "scheduler_during_tuning": "CosineAnnealingLR",
+    "epochs_per_trial": 10,
+    "train_subset_pairs": 4000
+  },
+  "search_space": {
+    "lr": "loguniform[5e-5,5e-4]",
+    "weight_decay": "loguniform[1e-5,1e-3]",
+    "batch_size": [
+      4,
+      8
+    ],
+    "dim": [
+      32,
+      48
+    ],
+    "ffn_expansion_factor": "uniform[2.0,3.0]"
+  },
+  "selected_hyperparameters": {
+    "lr": 0.0004762281945170126,
+    "batch_size": 8,
+    "dim": 48,
+    "weight_decay": 0.0008038252082490621,
+    "ffn_expansion_factor": 2.1202306016876,
+    "num_blocks": [
+      4,
+      6,
+      6,
+      8
+    ],
+    "num_refinement_blocks": 4,
+    "heads": [
+      1,
+      2,
+      4,
+      8
+    ]
+  },
+  "final_training": {
+    "max_epochs": 50,
+    "early_stopping": {
+      "monitor": "val PSNR",
+      "patience": 20
+    },
+    "optimizer": "AdamW"
+  },
+  "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images"
+}

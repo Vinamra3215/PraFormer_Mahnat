@@ -29,8 +29,8 @@ class MRIDataset(Dataset):
 
 
         scale = np.percentile(target_img, 99) + 1e-8
-        input_norm = input_img / scale
-        target_norm = target_img / scale
+        input_norm = (input_img / scale).clip(0, 1)
+        target_norm = (target_img / scale).clip(0, 1)
 
 
         if self.augment:

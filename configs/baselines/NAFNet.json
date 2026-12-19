@@ -1,0 +1,57 @@
+{
+  "method": "NAFNet",
+  "script": "experiments/baselines/NAFNet/run_nafnet_pipeline.py",
+  "architecture": "experiments/baselines/NAFNet/",
+  "data": "1-8_pairs_corrected_single",
+  "tuning": {
+    "sampler": "Optuna TPE",
+    "trials": 15,
+    "objective": "val PSNR on full 1-8 val",
+    "scheduler_during_tuning": "CosineAnnealingLR",
+    "epochs_per_trial": 10,
+    "train_subset_pairs": 4000
+  },
+  "search_space": {
+    "lr": "loguniform[5e-5,5e-4]",
+    "weight_decay": "loguniform[1e-5,1e-3]",
+    "batch_size": [
+      4,
+      8,
+      16
+    ],
+    "width": [
+      32,
+      48,
+      64
+    ],
+    "middle_blk_num": "int[1,2]"
+  },
+  "selected_hyperparameters": {
+    "lr": 0.0004992665188813598,
+    "batch_size": 4,
+    "width": 48,
+    "middle_blk_num": 1,
+    "weight_decay": 4.211820672276472e-05,
+    "enc_blk_nums": [
+      2,
+      2,
+      4,
+      8
+    ],
+    "dec_blk_nums": [
+      2,
+      2,
+      2,
+      2
+    ]
+  },
+  "final_training": {
+    "max_epochs": 50,
+    "early_stopping": {
+      "monitor": "val PSNR",
+      "patience": 20
+    },
+    "optimizer": "AdamW"
+  },
+  "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images"
+}

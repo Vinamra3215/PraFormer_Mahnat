@@ -13,6 +13,7 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 import lpips as lpips_lib
+from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
 from torchmetrics.image.fid import FrechetInceptionDistance
 
 from config import Config
@@ -23,25 +24,27 @@ device = torch.device(Config.DEVICE if torch.cuda.is_available() else "cpu")
 
 
 # ── Metrics ───────────────────────────────────────────────────────────────────
-lpips_fn = lpips_lib.LPIPS(net='alex').to(device).eval()
+# Protocol used in the paper:
+#   - undo the p99 scaling, divide by the target maximum and clip to [0, 1]
+#   - PSNR with data range 1
+#   - SSIM: torchmetrics (11x11 Gaussian window, sigma = 1.5, data range 1)
+#   - LPIPS: AlexNet, 3-channel inputs mapped to [-1, 1]
+#   - FID: torchmetrics (2048-d Inception features) on 8-bit images
+psnr_fn = PeakSignalNoiseRatio(data_range=1.0).to(device)
+ssim_fn = StructuralSimilarityIndexMeasure(data_range=1.0).to(device)
+lpips_fn = lpips_lib.LPIPS(net='alex', verbose=False).to(device).eval()
+for p in lpips_fn.parameters():
+    p.requires_grad = False
 
-def compute_psnr(pred, target):
-    mse = torch.mean((pred - target) ** 2)
-    return (10 * torch.log10(1.0 / (mse + 1e-10))).item()
-
-def compute_ssim(pred, target, C1=0.01**2, C2=0.03**2, ks=11):
-    pad = ks // 2
-    mu_x = torch.nn.functional.avg_pool2d(pred, ks, 1, pad)
-    mu_y = torch.nn.functional.avg_pool2d(target, ks, 1, pad)
-    s_x = torch.nn.functional.avg_pool2d(pred * pred, ks, 1, pad) - mu_x * mu_x
-    s_y = torch.nn.functional.avg_pool2d(target * target, ks, 1, pad) - mu_y * mu_y
-    s_xy = torch.nn.functional.avg_pool2d(pred * target, ks, 1, pad) - mu_x * mu_y
-    ssim = ((2 * mu_x * mu_y + C1) * (2 * s_xy + C2)) / \
-           ((mu_x**2 + mu_y**2 + C1) * (s_x + s_y + C2))
-    return ssim.mean().item()
 
 def compute_lpips(pred, target):
-    return lpips_fn(pred.repeat(1, 3, 1, 1), target.repeat(1, 3, 1, 1)).mean().item()
+    p3 = pred.float().repeat(1, 3, 1, 1) * 2 - 1
+    t3 = target.float().repeat(1, 3, 1, 1) * 2 - 1
+    return lpips_fn(p3, t3).mean().item()
+
+
+def to_uint8(x):
+    return (x.repeat(1, 3, 1, 1).clamp(0, 1) * 255).to(torch.uint8)
 
 
 # ── Evaluation ────────────────────────────────────────────────────────────────
@@ -51,22 +54,31 @@ def evaluate(model, loader, split_name="test"):
     psnr_in, psnr_out = [], []
     ssim_in, ssim_out = [], []
     lpips_in, lpips_out = [], []
-    fid = FrechetInceptionDistance(feature=2048, normalize=True).to(device)
+    fid = FrechetInceptionDistance(feature=2048, normalize=False).to(device)
 
-    for batch in tqdm(loader, desc=f"  Evaluating ({split_name})", leave=False):
-        inp, tgt = batch[0].to(device), batch[1].to(device)
-        out = model(inp).clamp(0, 1)
+    for inp, tgt, scale in tqdm(loader, desc=f"  Evaluating ({split_name})", leave=False):
+        inp, tgt = inp.to(device), tgt.to(device)
+        out = model(inp)
+
+        scale_v = scale.view(-1, 1, 1, 1).to(device)
+        out_phys = (out * scale_v).clamp(0)
+        inp_phys = (inp * scale_v).clamp(0)
+        tgt_phys = (tgt * scale_v).clamp(0)
+        mx = tgt_phys.flatten(1).max(dim=1).values.view(-1, 1, 1, 1).clamp(min=1e-6)
+        o_n = (out_phys / mx).clamp(0, 1)
+        i_n = (inp_phys / mx).clamp(0, 1)
+        t_n = (tgt_phys / mx).clamp(0, 1)
+
+        fid.update(to_uint8(t_n), real=True)
+        fid.update(to_uint8(o_n), real=False)
 
         for b in range(inp.shape[0]):
-            psnr_in.append(compute_psnr(inp[b:b+1], tgt[b:b+1]))
-            psnr_out.append(compute_psnr(out[b:b+1], tgt[b:b+1]))
-            ssim_in.append(compute_ssim(inp[b:b+1], tgt[b:b+1]))
-            ssim_out.append(compute_ssim(out[b:b+1], tgt[b:b+1]))
-            lpips_in.append(compute_lpips(inp[b:b+1], tgt[b:b+1]))
-            lpips_out.append(compute_lpips(out[b:b+1], tgt[b:b+1]))
-
-        fid.update(tgt.repeat(1, 3, 1, 1), real=True)
-        fid.update(out.repeat(1, 3, 1, 1), real=False)
+            psnr_in.append(psnr_fn(i_n[b:b+1], t_n[b:b+1]).item())
+            psnr_out.append(psnr_fn(o_n[b:b+1], t_n[b:b+1]).item())
+            ssim_in.append(ssim_fn(i_n[b:b+1], t_n[b:b+1]).item())
+            ssim_out.append(ssim_fn(o_n[b:b+1], t_n[b:b+1]).item())
+            lpips_in.append(compute_lpips(i_n[b:b+1], t_n[b:b+1]))
+            lpips_out.append(compute_lpips(o_n[b:b+1], t_n[b:b+1]))
 
     results = {
         "n_samples": len(psnr_in),
@@ -103,7 +115,7 @@ def main():
 
     # Evaluate on test set
     test_ds = MRIDataset('test')
-    test_loader = DataLoader(test_ds, batch_size=4, shuffle=False,
+    test_loader = DataLoader(test_ds, batch_size=Config.BATCH_SIZE, shuffle=False,
                              num_workers=4, pin_memory=True)
     results = evaluate(model, test_loader, "test")
 

@@ -1,0 +1,54 @@
+{
+  "method": "FSQ_VQVAE",
+  "script": "experiments/baselines/FSQ_VQVAE/run_fsq_vqvae_pipeline.py",
+  "architecture": "experiments/baselines/FSQ_VQVAE/",
+  "data": "1-8_pairs_corrected_single",
+  "tuning": {
+    "sampler": "Optuna TPE",
+    "trials": 15,
+    "objective": "val PSNR on full 1-8 val",
+    "scheduler_during_tuning": "CosineAnnealingLR",
+    "epochs_per_trial": 10,
+    "train_subset_pairs": 4000
+  },
+  "search_space": {
+    "lr": "loguniform[5e-5,5e-4]",
+    "weight_decay": "loguniform[1e-5,1e-3]",
+    "batch_size": [
+      4,
+      8,
+      16
+    ],
+    "base_ch": [
+      48,
+      64,
+      80
+    ],
+    "num_res_blocks": "int[2,3]",
+    "mse_w": "uniform[0.05,0.5]"
+  },
+  "selected_hyperparameters": {
+    "lr": 0.00011844319751820385,
+    "batch_size": 4,
+    "base_ch": 48,
+    "mse_w": 0.4397792655987208,
+    "weight_decay": 0.00015930522616241006,
+    "num_res_blocks": 3,
+    "levels": [
+      8,
+      8,
+      8,
+      8,
+      8
+    ]
+  },
+  "final_training": {
+    "max_epochs": 50,
+    "early_stopping": {
+      "monitor": "val PSNR",
+      "patience": 20
+    },
+    "optimizer": "AdamW"
+  },
+  "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images"
+}

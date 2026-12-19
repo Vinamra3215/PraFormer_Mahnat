@@ -6,3 +6,5 @@ matplotlib>=3.7
 torchmetrics>=1.0
 lpips>=0.1.4
 
+torch-fidelity>=0.3
+scipy>=1.10

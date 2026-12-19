@@ -1,0 +1,17 @@
+{
+  "method": "DnCNN",
+  "script": "experiments/baselines/DnCNN/train_dncnn.py",
+  "num_layers": 17,
+  "loss": "MSE",
+  "optimizer": {
+    "type": "Adam",
+    "lr": 0.001
+  },
+  "batch_size": 8,
+  "max_epochs": 50,
+  "early_stopping": {
+    "monitor": "val PSNR",
+    "patience": 15
+  },
+  "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images"
+}

@@ -31,6 +31,9 @@ PraFormer/
 ├── train.py                 # Training script
 ├── evaluate.py              # Evaluation script
 ├── requirements.txt         # Dependencies
+├── configs/                 # Training settings for every run in the paper
+├── experiments/             # Scripts for the paper's experiments (see experiments/README.md)
+├── preprocessing/           # Dataset builders (see Dataset.md)
 └── README.md
 ```
 
@@ -44,15 +47,17 @@ pip install -r requirements.txt
 
 ## Configuration
 
-All hyperparameters are defined in `config.py`. Key settings:
+All hyperparameters are defined in `config.py`. They are the values used in the paper. The training hyperparameters and loss weights were selected with Optuna on the synthetic 1-NSA → 8-NSA data (see `configs/optuna_search_praformer.json`).
 
 | Parameter | Value | Description |
 |---|---|---|
-| `LEARNING_RATE` | 2e-4 | AdamW learning rate |
-| `BATCH_SIZE` | 2 | Per-GPU batch size |
-| `GRAD_ACCUM` | 4 | Gradient accumulation steps (effective batch = 8) |
-| `NUM_EPOCHS` | 50 | Maximum training epochs |
-| `PATIENCE` | 30 | Early stopping patience |
+| `LEARNING_RATE` | 6.46e-4 | Peak AdamW learning rate (β = 0.9, 0.999) |
+| `WEIGHT_DECAY` | 2.57e-3 | AdamW weight decay |
+| `BATCH_SIZE` | 2 | Mini-batch size |
+| `GRAD_ACCUM` | 2 | Gradient accumulation steps (effective batch = 4) |
+| `NUM_EPOCHS` | 100 | Maximum epochs: 5-epoch linear warm-up, then cosine annealing over 95 |
+| `WARMUP_EPOCHS` | 5 | Linear warm-up from 0.01× to 1× the peak rate |
+| `PATIENCE` | 20 | Early-stopping patience on validation PSNR, monitored from epoch 1 |
 | `DROPOUT` | 0.1 | Dropout rate |
 | `MID_DIM` | 96 | Transformer hidden dimension |
 | `NUM_TRANSFORMER_BLOCKS` | 4 | Number of CrossRestormerBlocks |
@@ -63,9 +68,9 @@ All hyperparameters are defined in `config.py`. Key settings:
 | Loss Component | Weight |
 |---|---|
 | Image L1 (Charbonnier) | 1.0 |
-| Image SSIM | 0.4 |
-| Image LPIPS | 0.05 |
-| Edge Loss | 0.15 |
+| Image SSIM (λs) | 0.600 |
+| Image LPIPS (λp) | 0.058 |
+| Edge Loss (λe) | 0.242 |
 | Band Weights (LL/LH/HL/HH) | Adaptive (init 0.25 each) |
 
 ## Dataset
@@ -83,7 +88,7 @@ data_root/
     └── ...
 ```
 
-Each `.npz` file should contain 2D MRI slices (H×W). The dataset loader automatically normalises by the 99th percentile and applies random flips for augmentation.
+Each `.npz` file should contain 2D MRI slices (H×W). The dataset loader divides input and target by the 99th percentile of the target, clips both to [0, 1], and applies random horizontal and vertical flips to training pairs.
 
 ## Training
 
@@ -97,13 +102,14 @@ python train.py
 ```
 
 Training features:
-- AdamW optimiser with cosine warmup (5 epochs)
-- ReduceLROnPlateau scheduler (patience = NUM_EPOCHS//3)
-- Gradient clipping (max_norm = 1.0)
-- Gradient accumulation (effective batch size = 8)
-- Early stopping on validation PSNR
+- AdamW, peak learning rate 6.46e-4, weight decay 2.57e-3
+- 5-epoch linear warm-up, then cosine annealing to zero (stepped once per epoch)
+- Mixed precision (FP16 autocast with dynamic loss scaling)
+- Gradient accumulation over 2 mini-batches of 2 (effective batch size 4)
+- Adaptive band-weight rebalancing after every epoch
+- Validation PSNR after every epoch; the best checkpoint is kept
+- Early stopping after 20 epochs without improvement (patience 20, from epoch 1)
 - Periodic visualisation every 5 epochs
-- Adaptive band weight rebalancing
 
 ## Evaluation
 
@@ -111,4 +117,22 @@ Training features:
 python evaluate.py
 ```
 
-Computes PSNR, SSIM, LPIPS, and FID on the test set using the best checkpoint.
+Computes PSNR, SSIM, LPIPS and FID on the test set using the best checkpoint, with the paper's protocol:
+- Outputs and targets are rescaled by the target maximum and clipped to [0, 1].
+- PSNR uses data range 1.
+- SSIM uses torchmetrics (11×11 Gaussian window, σ = 1.5).
+- LPIPS uses AlexNet on inputs mapped to [−1, 1].
+- FID is computed on 8-bit images.
+
+## Reproducing the paper's experiments
+
+The `experiments/` folder holds the scripts that produced every result in the paper:
+- main T1 model and its hyperparameter search
+- real 1→2 NSA leave-one-out
+- T1→T2 transfer
+- fastMRI knee transfer
+- BraTS T1ce segmentation
+- all baselines and ablations
+
+The `configs/` folder holds the training settings for each run. See [`experiments/README.md`](experiments/README.md) for the commands.
+

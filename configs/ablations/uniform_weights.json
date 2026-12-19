@@ -1,0 +1,27 @@
+{
+  "variant": "Uniform Band Weighting (w_b = 0.25 fixed)",
+  "cli": "python experiments/ablations/train_uniform_weights.py",
+  "data": "1-8_pairs_corrected_single",
+  "optimizer": {
+    "type": "AdamW",
+    "weight_decay": 0.0001
+  },
+  "loss_weights": {
+    "image_charbonnier": 1.0,
+    "edge": 0.15,
+    "image_ssim": 0.4,
+    "image_lpips": 0.05
+  },
+  "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images",
+  "script": "experiments/ablations/train_uniform_weights.py",
+  "models": "experiments/ablations/ablation_models.py",
+  "lr": 0.0002,
+  "batch_size": 2,
+  "schedule": "3-epoch LinearLR warm-up, CosineAnnealingLR T_max=47",
+  "max_epochs": 50,
+  "early_stopping": {
+    "monitor": "val PSNR",
+    "patience": 15,
+    "active_after_epoch": 10
+  }
+}

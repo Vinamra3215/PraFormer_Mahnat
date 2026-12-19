@@ -16,6 +16,7 @@ from torch.utils.data import DataLoader
 import matplotlib; matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from tqdm import tqdm
+from torchmetrics.image import PeakSignalNoiseRatio
 
 from config import Config
 from dataset import MRIDataset
@@ -35,23 +36,14 @@ for d in [CKPT_DIR, VIS_DIR]:
     os.makedirs(d, exist_ok=True)
 
 
-# ── Warmup + Cosine Scheduler ────────────────────────────────────────────────
-class WarmupCosineScheduler:
-    def __init__(self, optimizer, warmup_epochs, total_epochs, base_lr):
-        self.optimizer = optimizer
-        self.warmup_epochs = warmup_epochs
-        self.total_epochs = total_epochs
-        self.base_lr = base_lr
-
-    def step(self, epoch):
-        if epoch < self.warmup_epochs:
-            lr = self.base_lr * (epoch + 1) / self.warmup_epochs
-        else:
-            progress = (epoch - self.warmup_epochs) / max(1, self.total_epochs - self.warmup_epochs)
-            lr = self.base_lr * 0.5 * (1.0 + np.cos(np.pi * progress))
-        for pg in self.optimizer.param_groups:
-            pg['lr'] = lr
-        return lr
+# ── Validation PSNR (same normalisation as the test evaluation) ──────────────
+def normalise_pair(out, tgt, scale):
+    """Undo the p99 scaling, divide by the target maximum and clip to [0, 1]."""
+    scale_v = scale.view(-1, 1, 1, 1).to(out.device)
+    out_phys = (out * scale_v).clamp(0)
+    tgt_phys = (tgt * scale_v).clamp(0)
+    mx = tgt_phys.flatten(1).max(dim=1).values.view(-1, 1, 1, 1).clamp(min=1e-6)
+    return (out_phys / mx).clamp(0, 1), (tgt_phys / mx).clamp(0, 1)
 
 
 # ── Visualization ─────────────────────────────────────────────────────────────
@@ -84,27 +76,33 @@ def main():
     # Data
     train_ds = MRIDataset('train')
     val_ds = MRIDataset('val')
-    train_loader = DataLoader(train_ds, batch_size=Config.BATCH_SIZE,
-                              shuffle=True, num_workers=4, pin_memory=True)
-    val_loader = DataLoader(val_ds, batch_size=Config.BATCH_SIZE,
-                            shuffle=False, num_workers=4, pin_memory=True)
+    train_loader = DataLoader(train_ds, batch_size=Config.BATCH_SIZE, shuffle=True,
+                              num_workers=4, pin_memory=True, drop_last=True)
+    val_loader = DataLoader(val_ds, batch_size=Config.BATCH_SIZE, shuffle=False,
+                            num_workers=4, pin_memory=True)
 
     # Model
     model = HierarchicalRestormer(Config).to(device)
-    n_params = sum(p.numel() for p in model.parameters())
+    n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"  Parameters: {n_params:,} ({n_params/1e6:.2f}M)", flush=True)
 
-    # Loss, Optimizer, Scheduler
+    # Loss, optimiser, scheduler
     criterion = AdaptiveBandLoss(Config).to(device)
-    optimizer = optim.AdamW(model.parameters(), lr=Config.LEARNING_RATE,
-                            weight_decay=Config.WEIGHT_DECAY)
-    warmup_sched = WarmupCosineScheduler(optimizer, Config.WARMUP_EPOCHS,
-                                         Config.NUM_EPOCHS, Config.LEARNING_RATE)
-    plateau_sched = optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode='max', patience=Config.PATIENCE // 3,
-        factor=0.5, min_lr=1e-7)
-
     swt_proc = SWTProcessor(level=Config.SWT_LEVEL).to(device)
+    optimizer = optim.AdamW(model.parameters(), lr=Config.LEARNING_RATE,
+                            betas=(0.9, 0.999), weight_decay=Config.WEIGHT_DECAY)
+    # 5-epoch linear warm-up from 0.01x to 1x the peak rate, then cosine annealing
+    # to zero over the remaining epochs; stepped once per epoch.
+    warmup_sched = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01, end_factor=1.0,
+                                               total_iters=Config.WARMUP_EPOCHS)
+    cosine_sched = optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=Config.NUM_EPOCHS - Config.WARMUP_EPOCHS)
+    scheduler = optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup_sched, cosine_sched],
+                                                milestones=[Config.WARMUP_EPOCHS])
+    # Mixed precision (FP16 autocast with dynamic loss scaling)
+    use_amp = device.type == "cuda"
+    scaler = torch.amp.GradScaler(enabled=use_amp)
+    psnr_fn = PeakSignalNoiseRatio(data_range=1.0).to(device)
 
     # Training state
     best_psnr = -1
@@ -114,62 +112,53 @@ def main():
 
     for epoch in range(1, Config.NUM_EPOCHS + 1):
         model.train()
-        epoch_losses = {k: 0.0 for k in ['total', 'LL', 'LH', 'HL', 'HH',
-                                           'edge', 'img_l1', 'img_ssim', 'img_lpips']}
+        total_loss, n_batches = 0.0, 0
+        band_losses = {'LL': 0.0, 'LH': 0.0, 'HL': 0.0, 'HH': 0.0}
         optimizer.zero_grad()
 
-        for step, batch in enumerate(tqdm(train_loader, desc=f"  E{epoch}/{Config.NUM_EPOCHS}", leave=False)):
-            inp, tgt = batch[0].to(device), batch[1].to(device)
-
-            out, pred_bands, _ = model(inp, return_bands=True)
-            tgt_bands, tgt_stds = swt_proc.forward_transform(tgt)
-            loss, loss_dict = criterion(pred_bands, tgt_bands, out, tgt)
-            loss = loss / Config.GRAD_ACCUM
-            loss.backward()
+        for step, (inp, tgt, _) in enumerate(tqdm(train_loader, desc=f"  E{epoch}/{Config.NUM_EPOCHS}", leave=False)):
+            inp, tgt = inp.to(device), tgt.to(device)
+            with torch.amp.autocast(device_type=device.type, enabled=use_amp):
+                out, pred_bands, _ = model(inp, return_bands=True)
+                with torch.no_grad():
+                    tgt_bands, _ = swt_proc.forward_transform(tgt)
+                loss, loss_dict = criterion(pred_bands, tgt_bands,
+                                            pred_image=out, target_image=tgt)
+                loss = loss / Config.GRAD_ACCUM
+            scaler.scale(loss).backward()
 
             if (step + 1) % Config.GRAD_ACCUM == 0 or (step + 1) == len(train_loader):
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-                optimizer.step()
+                scaler.step(optimizer)
+                scaler.update()
                 optimizer.zero_grad()
 
-            epoch_losses['total'] += loss.item() * Config.GRAD_ACCUM
-            for k, v in loss_dict.items():
-                if k in epoch_losses:
-                    epoch_losses[k] += v.item() if torch.is_tensor(v) else v
+            total_loss += loss.item() * Config.GRAD_ACCUM
+            n_batches += 1
+            for k in band_losses:
+                if k in loss_dict:
+                    band_losses[k] += loss_dict[k].item()
 
-        # Average losses
-        n_batches = len(train_loader)
-        avg_losses = {k: v / n_batches for k, v in epoch_losses.items()}
+        scheduler.step()
 
-        # Update band weights
-        criterion.update_weights(avg_losses)
+        # Re-balance the band weights from this epoch's average band losses
+        criterion.update_weights({k: v / n_batches for k, v in band_losses.items()})
 
-        # Warmup scheduler
-        if epoch <= Config.WARMUP_EPOCHS:
-            warmup_sched.step(epoch)
-
-        # Validation
+        # Validation PSNR on the full validation set
         model.eval()
         val_psnr = []
         with torch.no_grad():
-            for batch in val_loader:
-                inp, tgt = batch[0].to(device), batch[1].to(device)
-                out = model(inp).clamp(0, 1)
+            for inp, tgt, scale in val_loader:
+                inp, tgt = inp.to(device), tgt.to(device)
+                o_n, t_n = normalise_pair(model(inp), tgt, scale)
                 for b in range(inp.shape[0]):
-                    mse = torch.mean((out[b] - tgt[b]) ** 2)
-                    psnr = 10 * torch.log10(1.0 / (mse + 1e-10))
-                    val_psnr.append(psnr.item())
-        mean_psnr = np.mean(val_psnr)
-
-        # Plateau scheduler (after warmup)
-        if epoch > Config.WARMUP_EPOCHS:
-            plateau_sched.step(mean_psnr)
+                    val_psnr.append(psnr_fn(o_n[b:b+1], t_n[b:b+1]).item())
+        mean_psnr = float(np.mean(val_psnr))
 
         lr = optimizer.param_groups[0]['lr']
-        print(f"  E {epoch:3d} | Loss={avg_losses['total']:.4f} | "
+        print(f"  E {epoch:3d} | Loss={total_loss / n_batches:.4f} | "
               f"Val PSNR={mean_psnr:.2f} | LR={lr:.2e}", flush=True)
 
-        # Best checkpoint
+        # Keep the checkpoint with the highest validation PSNR
         if mean_psnr > best_psnr:
             best_psnr = mean_psnr
             best_epoch = epoch
@@ -179,6 +168,7 @@ def main():
                 "epoch": epoch,
                 "best_psnr": best_psnr,
                 "optimizer": optimizer.state_dict(),
+                "scheduler": scheduler.state_dict(),
                 "band_weights": criterion.weights,
             }, os.path.join(CKPT_DIR, "best_model.pth"))
             print(f"    -> Best (PSNR={mean_psnr:.4f})", flush=True)
@@ -189,13 +179,11 @@ def main():
         if epoch % Config.VISUALIZATION_INTERVAL == 0:
             save_epoch_vis(model, val_loader, epoch, VIS_DIR)
 
-        history.append({
-            "epoch": epoch, "loss": avg_losses['total'],
-            "val_psnr": mean_psnr, "lr": lr
-        })
+        history.append({"epoch": epoch, "loss": total_loss / n_batches,
+                        "val_psnr": mean_psnr, "lr": lr})
 
-        # Early stopping
-        if no_improve >= Config.PATIENCE:
+        # Early stopping: no new best validation PSNR for PATIENCE epochs
+        if no_improve >= Config.PATIENCE and epoch > Config.MIN_EPOCHS:
             print(f"\n  Early stopping at epoch {epoch} (best={best_epoch})", flush=True)
             break
 
