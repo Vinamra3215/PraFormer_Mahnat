@@ -41,7 +41,7 @@ flowchart TD
 ## 3. Key preprocessing details
 
 - **Reconstruction.** The stored `reconstruction_rss` (root-sum-of-squares of 4 coils) is used everywhere. All later steps work on these magnitude images.
-- **Clean reference.** Pixel-wise mean of the 2 repetitions' magnitudes other than the input taken (a real 2-NSA magnitude average).
+- **Clean reference (synthetic 1→8).** Pixel-wise mean of all 3 repetitions' magnitudes (a real 3-NSA magnitude average). For the real LOO pairs the target is instead the mean of the 2 repetitions other than the input (a real 2-NSA magnitude average).
 - **σ estimate.** The mean of the bottom 10% of pixels divided by √(π/2), computed on each repetition and then averaged. If the background mean is below 1e-6, 0.1 × std(slice) is used instead.
 - **Synthetic pairs.** 8 Rician realisations per slice (`np.random.seed(42)`). The 8-NSA target is their mean. Each input is one of the 8 averaged into its target (`<pid>_slice<SSS>_k<k>.npz`).
 - **Real LOO pairs.** The first and last slices are dropped (16 per patient). Input = scan i, target = mean of the other two scans. No synthetic noise is added (`<pid>_scan<i>_slice<j>.npz`).
