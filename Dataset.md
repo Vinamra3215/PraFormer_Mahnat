@@ -18,7 +18,7 @@ flowchart TD
     K1 --> K2["Same σ + Rician 1→8 procedure<br/>split 255 / 38 / 71"]
 
     S["BraTS 2021 T1ce + seg<br/>1,261 patients"] --> S1["Volume p99 → [0,1]<br/>tumour slices only, 240 × 240"]
-    S1 --> S2["Rician σ = 0.08 (noisy input)<br/>split 882 / 126 / 253"]
+    S1 --> S2["Rician noise, σ estimated per slice (noisy input)<br/>split 882 / 126 / 253"]
 
     F --> N["At load time: ÷ p99 of target, clip [0,1]<br/>random h/v flips on training pairs"]
     G --> N
@@ -33,7 +33,7 @@ flowchart TD
 | `1-8_T2_pairs_corrected_single` | M4Raw T2 | synthetic 1→8 | same patients as T1 | 15,840 / 2,160 / 4,752 | 256² |
 | `processed_loo` | M4Raw T1 | real 1→2 leave-one-out | 112 / 15 / 31 | 5,376 / 720 / 1,488 | 256² |
 | `1-8_pairs_knee_mri` | fastMRI knee | synthetic 1→8 | 255 / 38 / 71 | 72,776 / 10,712 / 20,256 | 320² |
-| built in memory | BraTS 2021 T1ce | clean / noisy (σ = 0.08) | 882 / 126 / 253 | test: 15,301 tumour slices | 240² |
+| built in memory | BraTS 2021 T1ce | clean / noisy (Rician, σ estimated per slice) | 882 / 126 / 253 | test: 15,301 tumour slices | 240² |
 
 - All splits are at patient level, shuffled with seed 42, with no patient overlap within any dataset.
 - No LOO test patient appears in the synthetic train or val sets.

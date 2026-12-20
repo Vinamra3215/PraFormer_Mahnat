@@ -95,6 +95,22 @@
       },
       "epochs": 15
     },
-    "evaluation_noise": "Rician sigma = 0.08 on [0,1] slices; BraTS split 882 / 126 / 253 patients"
+    "evaluation_noise": "Rician noise, sigma estimated per slice from background intensities (eval_with_std.py estimate_sigma); BraTS split 882 / 126 / 253 patients",
+    "methods": [
+      "Ours",
+      "NAFNet",
+      "Restormer",
+      "Pureformer",
+      "FSQ_VQVAE",
+      "DMID",
+      "DnCNN",
+      "MWCNN",
+      "BM3D"
+    ],
+    "dncnn_mwcnn_bm3d": {
+      "script": "experiments/segmentation/seg_missing_methods.py --methods DnCNN MWCNN | BM3D",
+      "dncnn_mwcnn": "fine-tuned from their 1-8 checkpoints with the same finetune settings (5% patients, 15 epochs, L1, AdamW lr 5e-5, wd 1e-5, batch 8, AMP)",
+      "bm3d": "no training; bm3d ALL_STAGES with sigma_psd = std(noisy - clean) per slice"
+    }
   }
 }

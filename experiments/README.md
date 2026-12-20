@@ -104,12 +104,25 @@ Data: knee pairs built by `preprocessing/` from fastMRI multicoil knee, split by
 ```bash
 # 1) train the SegResNet segmenter on clean T1ce (it is then frozen)
 python experiments/segmentation/seg_t1ce_experiment.py --phase seg --gpu 0
-# 2) fine-tune each denoiser on 5% of training patients and evaluate segmentation at Rician sigma = 0.08
+# 2) fine-tune each learned denoiser on 5% of training patients (44)
 python experiments/segmentation/seg_t1ce_downstream.py --gpu 0 --ft_pct 0.05 --ft_epochs 15 \
        --models Ours DMID FSQ_VQVAE NAFNet Restormer Pureformer
-# 3) mean ± std table
+# 3) per-slice Dice and mean ± std table (Clean, Noisy and the six methods above)
 python experiments/segmentation/eval_with_std.py --gpu 0
+# 4) DnCNN and MWCNN (fine-tuned the same way) and BM3D (no training)
+python experiments/segmentation/seg_missing_methods.py --gpu 0 --methods DnCNN MWCNN
+python experiments/segmentation/seg_missing_methods.py --gpu 1 --methods BM3D --workers 48
 ```
+
+Test noise: `eval_with_std.py` adds Rician noise to each test slice, with σ estimated per slice from the background intensities of the image (Rayleigh estimator, `estimate_sigma`). The table reports these per-slice Dice results.
+
+`seg_missing_methods.py` imports `seg_t1ce_downstream.py` and `eval_with_std.py` from its own folder, so the patient split, fine-tuning data, fine-tuning loop, test noise and Dice computation are the same as for the other methods. It only adds the model builders:
+- DnCNN predicts the noise, so it is wrapped to return `input − noise`.
+- BM3D uses `sigma_psd = std(noisy − clean)` per slice, as in the Table 2 BM3D evaluation.
+
+Before running step 4:
+- Set `DNCNN_SRC` to `experiments/baselines/DnCNN` and `MWCNN_SRC` to `experiments/baselines/MWCNN`.
+- Set `BASE_CKPTS` to the DnCNN and MWCNN 1→8 checkpoints.
 
 The paper uses `--ft_pct 0.05 --ft_epochs 15`, not the script defaults (0.10 / 20). Before step 2:
 - Set `SEGRESNET_CKPT` to the checkpoint from step 1.
