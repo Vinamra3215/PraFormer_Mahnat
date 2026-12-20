@@ -39,6 +39,8 @@ COMPETING_CKPTS_FT = {
     "Pureformer": os.path.join(OUTPUT_ROOT, "denoisers", "Pureformer", "best_model.pth"),
     "FSQ_VQVAE":  os.path.join(OUTPUT_ROOT, "denoisers", "FSQ_VQVAE", "best_model.pth"),
     "DMID":       os.path.join(OUTPUT_ROOT, "denoisers", "DMID", "best_model.pth"),
+    "DnCNN":      os.path.join(OUTPUT_ROOT, "denoisers", "DnCNN", "best_model.pth"),
+    "MWCNN":      os.path.join(OUTPUT_ROOT, "denoisers", "MWCNN", "best_model.pth"),
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -109,6 +111,19 @@ def build_model(name, device):
                           num_blocks=[4,6,6,8], num_refinement_blocks=4,
                           heads=[1,2,4,8], ffn_expansion_factor=2.631832981515177,
                           bias=False, LayerNorm_type='WithBias').to(device)
+    elif name == "DnCNN":
+        sys.path.insert(0, os.path.join(COMP_SRC, "DnCNN"))
+        from models import DnCNN
+
+        class DnCNNDenoiser(DnCNN):
+            """DnCNN predicts the noise; return input - noise (the denoised image)."""
+            def forward(self, x):
+                return x - super().forward(x)
+        return DnCNNDenoiser(channels=1, num_of_layers=17).to(device)
+    elif name == "MWCNN":
+        sys.path.insert(0, os.path.join(COMP_SRC, "MWCNN"))
+        from mwcnn_model import MWCNN
+        return MWCNN(in_channels=1, n_feats=64).to(device)
     else:
         raise ValueError(f"Unknown model: {name}")
 
@@ -116,7 +131,11 @@ def load_model(name, ckpt_path, device):
     model = build_model(name, device)
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     sd = ckpt.get("state_dict", ckpt.get("model_state_dict", ckpt))
-    model.load_state_dict(sd, strict=False)
+    if name in ("DnCNN", "MWCNN"):
+        sd = {(k[4:] if k.startswith("net.") else k): v for k, v in sd.items()}
+        model.load_state_dict(sd, strict=True)
+    else:
+        model.load_state_dict(sd, strict=False)
     model.eval()
     return model
 
@@ -187,6 +206,57 @@ def evaluate_method(seg_model, denoiser, test_pats, device, name,
     return np.array(all_dice)  # shape: (N, 3)
 
 
+# ── BM3D (no training): same slices and noise draws as evaluate_method ──────
+def _bm3d_one(args):
+    import bm3d
+    from threadpoolctl import threadpool_limits
+    noisy, clean = args
+    sigma = float(np.std(noisy - clean))   # as in the Table 2 BM3D evaluation
+    with threadpool_limits(1):
+        out = bm3d.bm3d(noisy, sigma_psd=sigma, stage_arg=bm3d.BM3DStages.ALL_STAGES)
+    return np.clip(out, 0, 1).astype(np.float32)
+
+
+def evaluate_bm3d(seg_model, test_pats, device, pool):
+    all_dice = []
+    for pd in tqdm(test_pats, desc="  Eval BM3D", leave=True):
+        pid = os.path.basename(pd)
+        t1ce_path = os.path.join(pd, f"{pid}_t1ce.nii.gz")
+        seg_path = os.path.join(pd, f"{pid}_seg.nii.gz")
+        if not os.path.exists(t1ce_path) or not os.path.exists(seg_path):
+            continue
+        vol = nib.load(t1ce_path).get_fdata().astype(np.float32)
+        seg = nib.load(seg_path).get_fdata().astype(np.float32)
+        p99 = np.percentile(vol, 99) + 1e-8
+        items = []
+        for z in range(vol.shape[2]):
+            s = seg[:,:,z]
+            if s.max() == 0 or (s > 0).sum() / s.size < 0.001:
+                continue
+            sl = center_crop((vol[:,:,z] / p99).clip(0, 1))
+            mapped = np.zeros_like(s, dtype=np.int64)
+            for old, new in LABEL_MAP.items():
+                mapped[s == old] = new
+            mapped = center_crop(mapped)
+            sigma = estimate_sigma(sl * 100) / 100.0
+            noisy = add_rician(sl, sigma).clip(0, 1)
+            items.append((noisy.astype(np.float32), sl.astype(np.float32), mapped))
+        if not items:
+            continue
+        den = pool.map(_bm3d_one, [(n, c) for n, c, _ in items])
+        with torch.no_grad():
+            for d, (_, _, mapped) in zip(den, items):
+                inp_seg = torch.from_numpy(d).float().unsqueeze(0).unsqueeze(0).to(device)
+                pred = seg_model(inp_seg).argmax(dim=1)[0]
+                gt = torch.from_numpy(mapped).long().to(device)
+                dice = []
+                for c in range(1, NUM_CLASSES):
+                    pc, gc = (pred == c).float(), (gt == c).float()
+                    dice.append((2 * (pc * gc).sum() / (pc.sum() + gc.sum() + 1e-8)).item())
+                all_dice.append(dice)
+    return np.array(all_dice)
+
+
 def compute_stats(arr):
     """Given (N, 3) array, return dict with mean/std per class and overall."""
     return {
@@ -204,6 +274,7 @@ def compute_stats(arr):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpu", type=int, default=1)
+    parser.add_argument("--workers", type=int, default=48, help="CPU processes for BM3D")
     args = parser.parse_args()
 
     os.environ["CUDA_VISIBLE_DEVICES"] = str(args.gpu)
@@ -237,7 +308,8 @@ def main():
     print(f"SegResNet loaded (epoch {ckpt['epoch']}, Dice={ckpt['best_dice']:.4f})")
 
     # ── Evaluate all methods ──────────────────────────────────────────────────
-    methods_order = ["Clean", "Noisy", "Ours", "NAFNet", "Restormer", "Pureformer", "FSQ_VQVAE", "DMID"]
+    methods_order = ["Clean", "Noisy", "Ours", "NAFNet", "Restormer", "Pureformer", "FSQ_VQVAE", "DMID",
+                     "DnCNN", "MWCNN", "BM3D"]
     all_results = {}
 
     for method in methods_order:
@@ -252,8 +324,15 @@ def main():
             print(f"  Evaluating: {method}")
             print(f"{'='*50}", flush=True)
 
+            if method in ("DnCNN", "MWCNN", "BM3D"):   # evaluated in a separate run, each starting from the seed
+                np.random.seed(SEED)
+
             if method == "Clean":
                 arr = evaluate_method(seg_model, None, test_pats, device, method, mode="clean")
+            elif method == "BM3D":
+                from multiprocessing import get_context
+                with get_context("fork").Pool(args.workers) as pool:
+                    arr = evaluate_bm3d(seg_model, test_pats, device, pool)
             elif method == "Noisy":
                 arr = evaluate_method(seg_model, None, test_pats, device, method, mode="noisy")
             else:

@@ -14,6 +14,7 @@ Changes from original:
 Usage:
   python seg_t1ce_downstream.py --gpu 0 --models Ours DMID FSQ_VQVAE
   python seg_t1ce_downstream.py --gpu 1 --models NAFNet Restormer Pureformer
+  python seg_t1ce_downstream.py --gpu 0 --models DnCNN MWCNN
 """
 import os, sys, glob, random, argparse
 import numpy as np
@@ -51,6 +52,8 @@ COMPETING_CKPTS = {
     "DMID":      "/home/B24CM1068/Vinamra_and_Parneeka_New_Results/competing_methods/DMID/checkpoints/best_model.pth",
     "Restormer": "/home/B24CM1068/Vinamra_and_Parneeka_New_Results/competing_methods/Restormer/checkpoints/best_model.pth",
     "Pureformer":"/home/B24CM1068/Vinamra_and_Parneeka_New_Results/competing_methods/Pureformer/checkpoints/best_model.pth",
+    "DnCNN":     "/home/B24CM1068/Vinamra_Parneeka_root/Model Output/DnCNN_1-8/checkpoints/best_model.pth",
+    "MWCNN":     "/home/B24CM1068/Vinamra_Parneeka_root/Model Output/MWCNN_1-8/checkpoints/best_model.pth",
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -129,6 +132,19 @@ def build_model(name, device):
                           num_blocks=[4,6,6,8], num_refinement_blocks=4,
                           heads=[1,2,4,8], ffn_expansion_factor=2.631832981515177,
                           bias=False, LayerNorm_type='WithBias').to(device)
+    elif name == "DnCNN":
+        sys.path.insert(0, os.path.join(COMP_SRC, "DnCNN"))
+        from models import DnCNN
+
+        class DnCNNDenoiser(DnCNN):
+            """DnCNN predicts the noise; return input - noise (the denoised image)."""
+            def forward(self, x):
+                return x - super().forward(x)
+        return DnCNNDenoiser(channels=1, num_of_layers=17).to(device)
+    elif name == "MWCNN":
+        sys.path.insert(0, os.path.join(COMP_SRC, "MWCNN"))
+        from mwcnn_model import MWCNN
+        return MWCNN(in_channels=1, n_feats=64).to(device)
     else:
         raise ValueError(f"Unknown model: {name}")
 
@@ -137,7 +153,11 @@ def load_model(name, ckpt_path, device):
     model = build_model(name, device)
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     sd = ckpt.get("state_dict", ckpt.get("model_state_dict", ckpt))
-    model.load_state_dict(sd, strict=False)
+    if name in ("DnCNN", "MWCNN"):
+        sd = {(k[4:] if k.startswith("net.") else k): v for k, v in sd.items()}
+        model.load_state_dict(sd, strict=True)
+    else:
+        model.load_state_dict(sd, strict=False)
     model.eval()
     return model
 
@@ -370,7 +390,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--models", nargs="+", required=True,
-                        choices=["Ours","DMID","FSQ_VQVAE","NAFNet","Restormer","Pureformer"])
+                        choices=["Ours","DMID","FSQ_VQVAE","NAFNet","Restormer","Pureformer","DnCNN","MWCNN"])
     parser.add_argument("--ft_pct", type=float, default=0.10,
                         help="Fraction of train patients for fine-tuning (default: 0.10)")
     parser.add_argument("--ft_epochs", type=int, default=20,
@@ -428,6 +448,8 @@ def main():
 
     for name, ckpt_path in all_ckpts.items():
         print(f"\nFine-tuning {name}...", flush=True)
+        if name in ("DnCNN", "MWCNN"):   # fine-tuned in a separate run, each starting from the seed
+            random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
         try:
             finetune_denoiser(name, ckpt_path, ft_ds, device, OUTPUT_ROOT, epochs=args.ft_epochs)
         except Exception as e:
