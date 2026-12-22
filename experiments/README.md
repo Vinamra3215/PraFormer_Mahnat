@@ -154,6 +154,11 @@ All learned baselines use the same 1→8 splits, preprocessing and metrics as Pr
 | w/o SWT | `python experiments/ablations/run_ablation_final.py --mode no_swt --gpu 0` | `ablations/no_swt.json` |
 | w/o SWT + Refinement | `... --mode no_swt_no_refine` | `ablations/no_swt_no_refine.json` |
 
-`run_ablation_final.py` opens the file at `HP_PATH` at startup but does not use its contents; the settings are the constants in the script. Point `HP_PATH` at any JSON file (for example `configs/praformer_t1_presearch.json`).
+All variants share one training setup, defined in `experiments/ablations/presearch.py`: the pre-search hyperparameters (the defaults of `train_final.py`):
+- AdamW, lr 2e-4, weight decay 1e-4
+- batch 2 with gradient accumulation 4 (effective batch 8), AMP
+- up to 150 epochs: 5-epoch warm-up, then cosine annealing
+- early stopping on validation PSNR, patience 30, after epoch 30
+- loss weights λe = 0.15, λs = 0.4, λp = 0.05
 
-The ablation variants were trained with the pre-search loss weights and optimizer settings listed in each config.
+Each variant removes only the component it names and keeps adaptive band weighting. The exception is "Uniform Band Weighting", whose only change is fixed band weights of 0.25. Variants without SWT use the image-domain losses only.

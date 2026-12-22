@@ -87,7 +87,7 @@
     "table_with_std": "experiments/segmentation/eval_with_std.py --workers 48 (all methods, including BM3D)",
     "finetune": {
       "patients": "5% of train (44)",
-      "loss": "L1",
+      "loss": "L1 for all learned denoisers except DMID, which keeps its diffusion noise-prediction MSE objective (batch 2; checkpoint selected by that loss)",
       "optimizer": {
         "type": "AdamW",
         "lr": 5e-05,

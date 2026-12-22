@@ -2,6 +2,7 @@
 Ablation: Uniform Band Weighting (fixed equal weights, no adaptive Eq.13).
 Trains the FULL PraFormer model but with uniform w_b = 0.25 for all bands,
 never updated. This isolates the contribution of adaptive band weighting.
+All other settings are the shared pre-search hyperparameters (presearch.py).
 """
 import os, sys, glob, random, time, json
 import numpy as np
@@ -23,7 +24,9 @@ if MODEL_SRC not in sys.path:
 
 from model.full_model import HierarchicalRestormer
 from dwt_utils import SWTProcessor
-from edge_loss import SobelEdgeLoss
+from losses import AdaptiveBandLoss          # used with the band weights left at 0.25
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import presearch as P                         # shared pre-search hyperparameters
 
 T1_DATA = "/home/B24CM1068/Vinamra_Parneeka_root/dataset/1-8_pairs_corrected_single"
 OUTPUT_DIR = "/home/B24CM1068/Vinamra_Parneeka_root/Generalizations/Ablation_Study/uniform_weights"
@@ -46,11 +49,12 @@ class ModelConfig:
     IMAGE_L1_WEIGHT = 1.0
     IMAGE_SSIM_WEIGHT = 0.4
     IMAGE_LPIPS_WEIGHT = 0.05
-    WARMUP_EPOCHS = 3
+    WARMUP_EPOCHS = 5
 
 
 class MRIDataset(Dataset):
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, augment=False):
+        self.augment = augment
         self.files = sorted(glob.glob(os.path.join(data_dir, "*.npz")))
         print(f"  Dataset: {data_dir} -> {len(self.files)} files")
 
@@ -64,57 +68,12 @@ class MRIDataset(Dataset):
         scale = np.percentile(tgt, 99) + 1e-8
         inp_n = (inp / scale).clip(0, 1)
         tgt_n = (tgt / scale).clip(0, 1)
+        if self.augment:
+            inp_n, tgt_n = P.random_flips(inp_n, tgt_n)
         if inp_n.ndim == 2:
             inp_n = inp_n[np.newaxis]; tgt_n = tgt_n[np.newaxis]
         return (torch.from_numpy(inp_n), torch.from_numpy(tgt_n),
                 torch.tensor(scale, dtype=torch.float32))
-
-
-class UniformWeightLoss(nn.Module):
-    """Same composite loss as the full model, but band weights are FIXED at 0.25."""
-    def __init__(self, config):
-        super().__init__()
-        self.ssim_fn = StructuralSimilarityIndexMeasure(data_range=1.0).to(config.DEVICE)
-        self.edge_fn = SobelEdgeLoss(fft_weight=0.2)
-        self.lpips_fn = lpips_lib.LPIPS(net="alex", verbose=False).to(config.DEVICE)
-        for p in self.lpips_fn.parameters():
-            p.requires_grad = False
-        self.charb_eps = 1e-3
-        # Fixed uniform weights — never updated
-        self.band_weights = {"LL": 0.25, "LH": 0.25, "HL": 0.25, "HH": 0.25}
-
-    def charbonnier(self, pred, target):
-        return torch.mean(torch.sqrt((pred - target) ** 2 + self.charb_eps ** 2))
-
-    def forward(self, pred_image, target_image, pred_bands, target_bands):
-        total_loss = 0.0
-
-        for band in ['LL', 'LH', 'HL', 'HH']:
-            if band in pred_bands and band in target_bands:
-                bloss = self.charbonnier(pred_bands[band], target_bands[band])
-                if band == 'LL':
-                    bloss += (1 - self.ssim_fn(pred_bands[band].clamp(0,1),
-                                                target_bands[band].clamp(0,1)))
-                total_loss += self.band_weights[band] * bloss  # fixed 0.25
-
-        img_l1 = self.charbonnier(pred_image, target_image)
-        total_loss += 1.0 * img_l1
-
-        pred_c = pred_image.clamp(0, 1)
-        tgt_c = target_image.clamp(0, 1)
-        img_ssim = 1.0 - self.ssim_fn(pred_c, tgt_c)
-        total_loss += 0.4 * img_ssim
-
-        edge_l = self.edge_fn(pred_image, target_image)
-        total_loss += 0.15 * edge_l
-
-        with torch.amp.autocast(device_type='cuda', enabled=False):
-            p3 = pred_c.float().repeat(1, 3, 1, 1) * 2 - 1
-            t3 = tgt_c.float().repeat(1, 3, 1, 1) * 2 - 1
-            lp = self.lpips_fn(p3, t3).mean()
-        total_loss += 0.05 * lp
-
-        return total_loss
 
 
 def _save_vis(inp, tgt, out, p_in, p_out, s_out, lp_out, split, num, vis_dir):
@@ -225,80 +184,35 @@ def main():
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Model params: {n_params:,} ({n_params/1e6:.2f}M)")
 
-    train_ds = MRIDataset(os.path.join(T1_DATA, "train"))
+    P.apply_to_config(cfg)
+    train_ds = MRIDataset(os.path.join(T1_DATA, "train"), augment=True)
     val_ds = MRIDataset(os.path.join(T1_DATA, "val"))
-    train_loader = DataLoader(train_ds, batch_size=2, shuffle=True,
-                               num_workers=4, pin_memory=True, drop_last=True)
-    val_loader = DataLoader(val_ds, batch_size=2, shuffle=False,
-                             num_workers=4, pin_memory=True)
+    train_loader = DataLoader(train_ds, batch_size=P.BATCH_SIZE, shuffle=True,
+                              num_workers=4, pin_memory=True, drop_last=True)
+    val_loader = DataLoader(val_ds, batch_size=P.BATCH_SIZE, shuffle=False,
+                            num_workers=4, pin_memory=True)
 
-    optimizer = optim.AdamW(model.parameters(), lr=2e-4, weight_decay=1e-4)
-    warmup = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01,
-                                          end_factor=1.0, total_iters=cfg.WARMUP_EPOCHS)
-    cosine = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=47)
-    scheduler = optim.lr_scheduler.SequentialLR(optimizer,
-                                                 schedulers=[warmup, cosine],
-                                                 milestones=[cfg.WARMUP_EPOCHS])
-
-    criterion = UniformWeightLoss(cfg)
+    # Identical pre-search setup; the only change is that the band weights stay at 0.25.
+    optimizer, scheduler = P.make_optimizer_and_scheduler(model)
+    criterion = AdaptiveBandLoss(cfg).to(device)
     swt_target = SWTProcessor(level=cfg.SWT_LEVEL).to(device)
     psnr_fn = PeakSignalNoiseRatio(data_range=1.0).to(device)
-    ssim_fn = StructuralSimilarityIndexMeasure(data_range=1.0).to(device)
-    lpips_fn = lpips_lib.LPIPS(net="alex", verbose=False).to(device)
-    for p in lpips_fn.parameters(): p.requires_grad = False
-
     scaler = torch.amp.GradScaler('cuda')
+
     best_psnr = -1.0
     best_epoch = 0
     patience_counter = 0
-    patience = 15
-    num_epochs = 50
     summary_lines = []
 
-    for epoch in range(1, num_epochs + 1):
-        model.train()
-        epoch_loss = 0.0
-        for inputs, targets, scale in tqdm(train_loader,
-                                            desc=f"Epoch {epoch}/{num_epochs}", leave=False):
-            inputs = inputs.to(device, non_blocking=True)
-            targets = targets.to(device, non_blocking=True)
-
-            optimizer.zero_grad()
-            with torch.amp.autocast('cuda'):
-                outputs, pred_bands, _ = model(inputs, return_bands=True)
-                with torch.no_grad():
-                    target_bands, _ = swt_target.forward_transform(targets)
-                loss = criterion(outputs, targets, pred_bands, target_bands)
-
-            scaler.scale(loss).backward()
-            scaler.step(optimizer)
-            scaler.update()
-            epoch_loss += loss.item()
-
+    for epoch in range(1, P.NUM_EPOCHS + 1):
+        avg_loss = P.train_one_epoch(model, train_loader, criterion, swt_target, optimizer,
+                                     scaler, device, uses_bands=True, adaptive_weights=False,
+                                     desc=f"Epoch {epoch}/{P.NUM_EPOCHS}")
         scheduler.step()
-        avg_loss = epoch_loss / len(train_loader)
-
-        # Validation
-        model.eval()
-        val_psnr = val_ssim = val_lpips = 0.0
-        n_val = 0
-        with torch.no_grad():
-            for vi, vt, vs in val_loader:
-                vi, vt = vi.to(device), vt.to(device)
-                sv = vs.view(-1,1,1,1).to(device)
-                vo = model(vi)
-                op = (vo*sv).clamp(0); tp = (vt*sv).clamp(0)
-                mx = tp.flatten(1).max(1).values.view(-1,1,1,1).clamp(min=1e-6)
-                on = (op/mx).clamp(0,1); tn = (tp/mx).clamp(0,1)
-                val_psnr += psnr_fn(on, tn).item() * vi.size(0)
-                val_ssim += ssim_fn(on, tn).item() * vi.size(0)
-                ol = on.repeat(1,3,1,1)*2-1; tl = tn.repeat(1,3,1,1)*2-1
-                val_lpips += lpips_fn(ol, tl).mean().item() * vi.size(0)
-                n_val += vi.size(0)
-
-        vp = val_psnr/n_val; vs_val = val_ssim/n_val; vl = val_lpips/n_val
-        line = f"Epoch {epoch:3d} | Loss={avg_loss:.4f} | PSNR={vp:.2f} | SSIM={vs_val:.4f} | LPIPS={vl:.5f}"
-        print(line)
+        vp = P.validation_psnr(model, val_loader, psnr_fn, device)
+        line = (f"Epoch {epoch:3d} | Loss={avg_loss:.4f} | PSNR={vp:.2f} | "
+                f"LR={optimizer.param_groups[0]['lr']:.2e}")
+        print(line, flush=True)
         summary_lines.append(line)
 
         if vp > best_psnr:
@@ -311,9 +225,10 @@ def main():
             print(f"  -> Best model saved (PSNR={best_psnr:.2f})")
         else:
             patience_counter += 1
-            if patience_counter >= patience:
+            if P.should_stop(patience_counter, epoch):
                 print(f"  Early stopping at epoch {epoch}")
                 break
+        torch.cuda.empty_cache()
 
     with open(os.path.join(OUTPUT_DIR, "summary.txt"), "w") as f:
         f.write(f"Restormer_SWT Ablation -- Uniform Band Weighting\n{'='*60}\n")
@@ -330,7 +245,7 @@ def main():
 
     for split in ["val", "test"]:
         ds = MRIDataset(os.path.join(T1_DATA, split))
-        loader = DataLoader(ds, batch_size=2, shuffle=False, num_workers=4, pin_memory=True)
+        loader = DataLoader(ds, batch_size=P.BATCH_SIZE, shuffle=False, num_workers=4, pin_memory=True)
         eval_dir = os.path.join(OUTPUT_DIR, "evaluation", split)
         vis_dir = os.path.join(eval_dir, "visualizations")
         results = evaluate(model, loader, device, f"uniform_weights_{split}", vis_dir)

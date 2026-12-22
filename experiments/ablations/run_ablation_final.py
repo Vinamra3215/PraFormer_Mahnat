@@ -2,8 +2,9 @@
 """
 Final Ablation Study — Exact replica of Our_Model pipeline
 ==========================================================
-Uses IDENTICAL training setup (AdaptiveBandLoss, autocast, same scheduler,
-same evaluation pipeline with torchmetrics) as the original model.
+Uses the shared pre-search hyperparameters (presearch.py), identical for every
+ablation variant: AdaptiveBandLoss with adaptive band weights, AMP, same scheduler,
+same evaluation pipeline with torchmetrics.
 
 Three ablation configs:
   1. no_swt            : Remove SWT decomposition (direct pixel-space)
@@ -33,21 +34,21 @@ from tqdm import tqdm
 MODEL_SRC   = "/home/B24CM1068/Vinamra_and_Parneeka/DC/Restormer_SWT"
 DATA_ROOT   = "/home/B24CM1068/Vinamra_Parneeka_root/dataset/1-8_pairs_corrected_single"
 OUTPUT_ROOT = "/home/B24CM1068/Vinamra_and_Parneeka_New_Results/Ablation_Study_Final"
-HP_PATH     = "/home/B24CM1068/Vinamra_and_Parneeka_New_Results/Our_Model/hyperparameters_used.json"
 
 SEED = 42; random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
 sys.path.insert(0, MODEL_SRC)
 
-with open(HP_PATH) as f: HP = json.load(f)
 
-# ── Match EXACT training config of train_final.py ─────────────────────
-NUM_EPOCHS = 30
-PATIENCE   = 15
-BATCH_SIZE = 2
-GRAD_ACCUM = 4            # effective batch = 8
-LR         = 2e-4
-WARMUP     = 5
-WEIGHT_DEC = 1e-4
+# ── Shared pre-search hyperparameters (identical for every ablation variant) ─
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import presearch as P
+NUM_EPOCHS = P.NUM_EPOCHS
+PATIENCE   = P.PATIENCE
+BATCH_SIZE = P.BATCH_SIZE
+GRAD_ACCUM = P.GRAD_ACCUM  # effective batch = 8
+LR         = P.LR
+WARMUP     = P.WARMUP_EPOCHS
+WEIGHT_DEC = P.WEIGHT_DECAY
 VIS_EVERY  = 5
 
 
@@ -453,98 +454,38 @@ def main():
     fid_fn   = FrechetInceptionDistance(normalize=False).to(device)
     for p in lpips_fn.parameters(): p.requires_grad = False
 
-    # Optimizer + Scheduler (IDENTICAL to Our_Model)
-    optimizer = optim.AdamW(model.parameters(), lr=LR, weight_decay=WEIGHT_DEC)
-    warmup_sched = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01,
-                                                end_factor=1.0, total_iters=WARMUP)
-    cosine_sched = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=NUM_EPOCHS - WARMUP)
-    scheduler = optim.lr_scheduler.SequentialLR(optimizer,
-                                                 schedulers=[warmup_sched, cosine_sched],
-                                                 milestones=[WARMUP])
+    # Optimizer + scheduler + training loop: shared pre-search setup (presearch.py)
+    P.apply_to_config(cfg)
+    optimizer, scheduler = P.make_optimizer_and_scheduler(model)
+    scaler = torch.amp.GradScaler('cuda')
 
     best_psnr = -1; best_epoch = 0; patience_counter = 0
     summary_lines = []
     t_start = time.time()
 
-    # ── Training Loop (IDENTICAL to Our_Model) ────────────────────────────────
     for epoch in range(1, NUM_EPOCHS+1):
-        model.train()
-        epoch_loss = 0; n_batches = 0
-        epoch_band_losses = {'LL':0,'LH':0,'HL':0,'HH':0}
-
-        for inputs, targets, scale in tqdm(train_loader, desc=f"E{epoch}/{NUM_EPOCHS}", leave=False):
-            inputs = inputs.to(device, non_blocking=True)
-            targets = targets.to(device, non_blocking=True)
-
-            optimizer.zero_grad()
-            if uses_bands:
-                outputs, pred_bands, _ = model(inputs, return_bands=True)
-                with torch.no_grad():
-                    target_bands, _ = swt_target.forward_transform(targets)
-                loss, b_losses = criterion(pred_bands, target_bands,
-                                           pred_image=outputs, target_image=targets)
-            else:
-                outputs = model(inputs)
-                loss = criterion(outputs, targets)
-
-            loss = loss / GRAD_ACCUM
-            loss.backward()
-
-            if (n_batches + 1) % GRAD_ACCUM == 0 or (n_batches + 1) == len(train_loader):
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-                optimizer.step()
-                optimizer.zero_grad()
-
-            epoch_loss += loss.item() * GRAD_ACCUM; n_batches += 1
-            if uses_bands:
-                for k in epoch_band_losses:
-                    if k in b_losses: epoch_band_losses[k] += b_losses[k].item()
-
+        avg_loss = P.train_one_epoch(model, train_loader, criterion,
+                                     swt_target if uses_bands else None, optimizer, scaler,
+                                     device, uses_bands=uses_bands, adaptive_weights=True,
+                                     desc=f"E{epoch}/{NUM_EPOCHS}")
         scheduler.step()
-        if uses_bands:
-            avg_band = {k: v/max(n_batches,1) for k,v in epoch_band_losses.items()}
-            criterion.update_weights(avg_band)
-
         torch.cuda.empty_cache()
 
-        # ── Validation (same metric computation as Our_Model) ─────────────
-        model.eval()
-        val_psnr_list = []
-        val_ssim_list = []
-        val_lpips_list = []
-        with torch.no_grad():
-            for vi, vt, vs in val_loader:
-                vi, vt = vi.to(device), vt.to(device)
-                sv = vs.view(-1,1,1,1).to(device)
-                vo = model(vi)
-                op = (vo*sv).clamp(0); tp = (vt*sv).clamp(0)
-                mx = tp.flatten(1).max(1).values.view(-1,1,1,1).clamp(min=1e-6)
-                on = (op/mx).clamp(0,1); tn = (tp/mx).clamp(0,1)
-                for b in range(vi.shape[0]):
-                    val_psnr_list.append(psnr_fn(on[b:b+1], tn[b:b+1]).item())
-                    val_ssim_list.append(ssim_fn(on[b:b+1], tn[b:b+1]).item())
-                    ol = on[b:b+1].repeat(1,3,1,1)*2-1; tl = tn[b:b+1].repeat(1,3,1,1)*2-1
-                    val_lpips_list.append(lpips_fn(ol, tl).mean().item())
-
-        vp = np.mean(val_psnr_list)
-        vs_val = np.mean(val_ssim_list)
-        vl = np.mean(val_lpips_list)
+        vp = P.validation_psnr(model, val_loader, psnr_fn, device)
         lr_now = optimizer.param_groups[0]['lr']
-
-        line = f"  E{epoch:3d} | Loss={epoch_loss/n_batches:.4f} | PSNR={vp:.2f} | SSIM={vs_val:.4f} | LPIPS={vl:.5f} | LR={lr_now:.2e}"
+        line = f"  E{epoch:3d} | Loss={avg_loss:.4f} | PSNR={vp:.2f} | LR={lr_now:.2e}"
         print(line, flush=True)
         summary_lines.append(line)
 
         # ── Best + early stopping ─────────────────────────────────────────
         if vp > best_psnr:
             best_psnr = vp; best_epoch = epoch; patience_counter = 0
-            torch.save({"epoch":epoch, "state_dict":model.state_dict(),
-                        "best_psnr":best_psnr, "best_ssim":vs_val, "best_lpips":vl},
+            torch.save({"epoch": epoch, "state_dict": model.state_dict(), "best_psnr": best_psnr},
                        os.path.join(ckpt_dir, "best_model.pth"))
             print(f"    -> Best (PSNR={best_psnr:.2f})", flush=True)
         else:
             patience_counter += 1
-            if patience_counter >= PATIENCE and epoch > 15:
+            if P.should_stop(patience_counter, epoch):
                 print(f"    Early stopping at epoch {epoch}", flush=True)
                 break
 
@@ -561,7 +502,7 @@ def main():
         f.write(f"Total epochs:    {actual_epochs}/{NUM_EPOCHS}\n")
         f.write(f"Best epoch:      {best_epoch}\n")
         if actual_epochs < NUM_EPOCHS: f.write(f"Early stopped:   Yes (patience={PATIENCE})\n")
-        f.write(f"\nEpoch,Loss,ValPSNR,ValSSIM,ValLPIPS,LR\n")
+        f.write(f"\nEpoch,Loss,ValPSNR,LR\n")
         for line in summary_lines:
             f.write(line.strip() + "\n")
 
