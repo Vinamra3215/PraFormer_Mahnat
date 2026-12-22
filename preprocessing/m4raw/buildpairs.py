@@ -32,7 +32,7 @@ def collect_groups():
     """
     Scans source directories and groups T1 files by Patient ID.
     Each patient should have 3 T1 repetitions (T101, T102, T103).
-    Only keeps patients with at least 2 T1 scans (required for averaging).
+    Only keeps patients with exactly 3 T1 scans (all 158 subjects used in the paper).
     """
     groups = defaultdict(list)
     print("🔍 Scanning directories for T1 files...")
@@ -50,11 +50,11 @@ def collect_groups():
             groups[pid].append(f)
             total_files += 1
             
-    # Filter: Keep only patients with at least 2 scans
-    valid_groups = {k: sorted(v) for k, v in groups.items() if len(v) >= 2}
+    # Filter: keep only patients with exactly 3 repetitions
+    valid_groups = {k: sorted(v) for k, v in groups.items() if len(v) == 3}
     
     print(f"✅ Found {total_files} T1 files.")
-    print(f"✅ Grouped into {len(valid_groups)} unique patients (with 2+ scans).")
+    print(f"✅ Grouped into {len(valid_groups)} unique patients (with 3 scans).")
     
     # Show scan count distribution
     counts = [len(v) for v in valid_groups.values()]

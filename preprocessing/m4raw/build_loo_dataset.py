@@ -32,7 +32,7 @@ def build_loo_split(split):
 
     saved = 0
     for (pid, sl), scan_dict in tqdm(groups.items(), desc=f"  {split}"):
-        if len(scan_dict) < 2:
+        if len(scan_dict) != 3:   # three repetitions: input = one, target = mean of other two
             continue
         for scan_idx, input_file in scan_dict.items():
             # Input = this scan

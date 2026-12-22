@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Re-run T2 zero-shot and few-shot only (skip full-train)."""
-import os, sys, glob, json, numpy as np, torch
+import os, sys, glob, json, random, numpy as np, torch
 from torch.utils.data import Dataset, DataLoader
 from torch import optim
 from tqdm import tqdm
@@ -30,6 +30,13 @@ class Cfg:
     EPSILON = 1e-6; EDGE_LOSS_WEIGHT = EDGE_W
     IMAGE_L1_WEIGHT = L1_W; IMAGE_SSIM_WEIGHT = SSIM_W
     IMAGE_LPIPS_WEIGHT = LPIPS_W; WARMUP_EPOCHS = 5
+
+# Training-time augmentation (Section 4.4): independent random horizontal and
+# vertical flips, p = 0.5 each, applied identically to input and target.
+def random_flips(inp, tgt):
+    if random.random() > 0.5: inp = np.fliplr(inp).copy(); tgt = np.fliplr(tgt).copy()
+    if random.random() > 0.5: inp = np.flipud(inp).copy(); tgt = np.flipud(tgt).copy()
+    return inp, tgt
 
 class PairedDataset(Dataset):
     def __init__(self, d):
@@ -151,17 +158,19 @@ def main():
     print(f"  10% train: {n10_train} | 10% val: {n10_val}", flush=True)
 
     class SubsetDataset(Dataset):
-        def __init__(self, files):
-            self.files = files
+        def __init__(self, files, augment=False):
+            self.files = files; self.augment = augment
         def __len__(self): return len(self.files)
         def __getitem__(self, i):
             data = np.load(self.files[i])
             inp = data.get("input", data.get("low_nsa")).astype(np.float32)
             tgt = data.get("target", data.get("high_nsa")).astype(np.float32)
             s = np.percentile(tgt, 99) + 1e-8
-            return torch.from_numpy((inp/s).clip(0,1)).unsqueeze(0), torch.from_numpy((tgt/s).clip(0,1)).unsqueeze(0)
+            inp, tgt = (inp/s).clip(0,1), (tgt/s).clip(0,1)
+            if self.augment: inp, tgt = random_flips(inp, tgt)
+            return torch.from_numpy(inp).unsqueeze(0), torch.from_numpy(tgt).unsqueeze(0)
 
-    train_loader = DataLoader(SubsetDataset(sub_train), batch_size=2, shuffle=True, num_workers=4, pin_memory=True)
+    train_loader = DataLoader(SubsetDataset(sub_train, augment=True), batch_size=2, shuffle=True, num_workers=4, pin_memory=True)
     val_loader = DataLoader(SubsetDataset(sub_val), batch_size=4, shuffle=False, num_workers=4, pin_memory=True)
 
     out_dir = os.path.join(OUTPUT, "few-shot-10%")

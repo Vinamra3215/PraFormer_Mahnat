@@ -54,9 +54,17 @@ class Cfg:
 
 
 # ── Dataset ───────────────────────────────────────────────────────────────────
+# Training-time augmentation (Section 4.4): independent random horizontal and
+# vertical flips, p = 0.5 each, applied identically to input and target.
+def random_flips(inp, tgt):
+    if random.random() > 0.5: inp = np.fliplr(inp).copy(); tgt = np.fliplr(tgt).copy()
+    if random.random() > 0.5: inp = np.flipud(inp).copy(); tgt = np.flipud(tgt).copy()
+    return inp, tgt
+
 class PairedDataset(Dataset):
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, augment=False):
         self.files = sorted(glob.glob(os.path.join(data_dir, "*.npz")))
+        self.augment = augment
     def __len__(self):
         return len(self.files)
     def __getitem__(self, idx):
@@ -66,6 +74,8 @@ class PairedDataset(Dataset):
         scale = np.percentile(tgt, 99) + 1e-8
         inp = (inp / scale).clip(0, 1)
         tgt = (tgt / scale).clip(0, 1)
+        if self.augment:
+            inp, tgt = random_flips(inp, tgt)
         return torch.from_numpy(inp).unsqueeze(0), torch.from_numpy(tgt).unsqueeze(0)
 
 
@@ -290,7 +300,7 @@ def main():
     print(f"{'='*70}", flush=True)
 
     fs_dir = os.path.join(OUTPUT_ROOT, "few-shot-10%")
-    full_train_ds = PairedDataset(os.path.join(KNEE_DATA, "train"))
+    full_train_ds = PairedDataset(os.path.join(KNEE_DATA, "train"), augment=True)
     full_val_ds = PairedDataset(os.path.join(KNEE_DATA, "val"))
 
     # 10% subset

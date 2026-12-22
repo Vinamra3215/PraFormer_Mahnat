@@ -35,16 +35,26 @@ class Cfg:
     IMAGE_L1_WEIGHT = 1.0; IMAGE_SSIM_WEIGHT = 0.4
     IMAGE_LPIPS_WEIGHT = 0.05; WARMUP_EPOCHS = 5
 
+# Training-time augmentation (Section 4.4): independent random horizontal and
+# vertical flips, p = 0.5 each, applied identically to input and target.
+def random_flips(inp, tgt):
+    if random.random() > 0.5: inp = np.fliplr(inp).copy(); tgt = np.fliplr(tgt).copy()
+    if random.random() > 0.5: inp = np.flipud(inp).copy(); tgt = np.flipud(tgt).copy()
+    return inp, tgt
+
 class PairedDataset(Dataset):
-    def __init__(self, d):
+    def __init__(self, d, augment=False):
         self.files = sorted(glob.glob(os.path.join(d, "*.npz")))
+        self.augment = augment
     def __len__(self): return len(self.files)
     def __getitem__(self, i):
         data = np.load(self.files[i])
         inp = data.get("input", data.get("low_nsa")).astype(np.float32)
         tgt = data.get("target", data.get("high_nsa")).astype(np.float32)
         s = np.percentile(tgt, 99) + 1e-8
-        return torch.from_numpy((inp/s).clip(0,1)).unsqueeze(0), torch.from_numpy((tgt/s).clip(0,1)).unsqueeze(0)
+        inp, tgt = (inp/s).clip(0,1), (tgt/s).clip(0,1)
+        if self.augment: inp, tgt = random_flips(inp, tgt)
+        return torch.from_numpy(inp).unsqueeze(0), torch.from_numpy(tgt).unsqueeze(0)
 
 import lpips as lpips_module
 lpips_fn = lpips_module.LPIPS(net='alex').to(device).eval()
@@ -99,7 +109,7 @@ def main():
     print("="*70); print("  T2 Full-Train ONLY (zero-shot & few-shot already done)"); print("="*70, flush=True)
     ft_dir = os.path.join(OUTPUT, "full-train"); os.makedirs(os.path.join(ft_dir,"checkpoints"), exist_ok=True)
 
-    train_ds = PairedDataset(os.path.join(T2_DATA,"train")); val_ds = PairedDataset(os.path.join(T2_DATA,"val"))
+    train_ds = PairedDataset(os.path.join(T2_DATA,"train"), augment=True); val_ds = PairedDataset(os.path.join(T2_DATA,"val"))
     test_ds = PairedDataset(os.path.join(T2_DATA,"test"))
     train_loader = DataLoader(train_ds, batch_size=Cfg.BATCH_SIZE, shuffle=True, num_workers=4, pin_memory=True, drop_last=True)
     val_loader = DataLoader(val_ds, batch_size=4, shuffle=False, num_workers=4, pin_memory=True)
