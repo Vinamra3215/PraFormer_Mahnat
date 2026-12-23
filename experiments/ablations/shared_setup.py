@@ -1,11 +1,11 @@
 """
 Shared training setup for every ablation variant in Table 3.
 
-All variants use the identical pre-search hyperparameters, i.e. the defaults of
-experiments/t1_synthetic/train_final.py (the configuration before the Optuna search).
-Only the component named by the variant is removed; everything else, including the
-adaptive band weighting (Eq. 13), is kept. The one exception is the "Uniform Band
-Weighting" variant, whose only change is that the band weights stay fixed at 0.25.
+All variants use identical hyperparameters: the Optuna-selected configuration of
+the full model (config.py / train.py, paper Section 5.1). Only the component named
+by the variant is removed; everything else, including the adaptive band weighting
+(Eq. 13), is kept. The one exception is the "Uniform Band Weighting" variant, whose
+only change is that the band weights stay fixed at 0.25.
 """
 import random
 
@@ -14,22 +14,22 @@ import torch
 import torch.optim as optim
 from tqdm import tqdm
 
-# ── Pre-search hyperparameters (train_final.py defaults) ─────────────────────
+# ── Optuna-selected hyperparameters (identical to config.py) ─────────────────
 BATCH_SIZE    = 2
-GRAD_ACCUM    = 4          # effective batch = 8
-NUM_EPOCHS    = 150
-LR            = 2e-4
-WEIGHT_DECAY  = 1e-4
-WARMUP_EPOCHS = 5          # linear warm-up from 0.01x, then cosine over the remaining epochs
-PATIENCE      = 30         # epochs without a new best validation PSNR
-MIN_EPOCHS    = 30         # early stopping is only allowed after this epoch
+GRAD_ACCUM    = 2          # effective batch = 4
+NUM_EPOCHS    = 100
+LR            = 6.462962873044856e-4
+WEIGHT_DECAY  = 2.5673545130057303e-3
+WARMUP_EPOCHS = 5          # linear warm-up from 0.01x, then cosine over the remaining 95 epochs
+PATIENCE      = 20         # epochs without a new best validation PSNR
+MIN_EPOCHS    = 0          # early stopping is monitored from the first epoch
 SEED          = 42
 
 # Loss weights (Eq. total loss): lambda_1, lambda_e, lambda_s, lambda_p
 IMAGE_L1_WEIGHT    = 1.0
-EDGE_LOSS_WEIGHT   = 0.15
-IMAGE_SSIM_WEIGHT  = 0.4
-IMAGE_LPIPS_WEIGHT = 0.05
+EDGE_LOSS_WEIGHT   = 0.24234413153658713
+IMAGE_SSIM_WEIGHT  = 0.6003681017550004
+IMAGE_LPIPS_WEIGHT = 0.05763013899139803
 INITIAL_BAND_WEIGHTS = {"LL": 0.25, "LH": 0.25, "HL": 0.25, "HH": 0.25}
 
 

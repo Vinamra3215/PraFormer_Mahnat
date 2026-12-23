@@ -2,7 +2,7 @@
 """
 Final Ablation Study — Exact replica of Our_Model pipeline
 ==========================================================
-Uses the shared pre-search hyperparameters (presearch.py), identical for every
+Uses the shared Optuna-selected hyperparameters (shared_setup.py), identical for every
 ablation variant: AdaptiveBandLoss with adaptive band weights, AMP, same scheduler,
 same evaluation pipeline with torchmetrics.
 
@@ -39,13 +39,13 @@ SEED = 42; random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
 sys.path.insert(0, MODEL_SRC)
 
 
-# ── Shared pre-search hyperparameters (identical for every ablation variant) ─
+# ── Shared Optuna-selected hyperparameters (identical for every ablation variant) ─
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import presearch as P
+import shared_setup as P
 NUM_EPOCHS = P.NUM_EPOCHS
 PATIENCE   = P.PATIENCE
 BATCH_SIZE = P.BATCH_SIZE
-GRAD_ACCUM = P.GRAD_ACCUM  # effective batch = 8
+GRAD_ACCUM = P.GRAD_ACCUM  # effective batch = 4
 LR         = P.LR
 WARMUP     = P.WARMUP_EPOCHS
 WEIGHT_DEC = P.WEIGHT_DECAY
@@ -262,11 +262,11 @@ class AblationConfig:
     DROPOUT = 0.1
     INITIAL_BAND_WEIGHTS = {"LL":0.25,"LH":0.25,"HL":0.25,"HH":0.25}
     EPSILON = 1e-6
-    EDGE_LOSS_WEIGHT = 0.15
-    IMAGE_L1_WEIGHT = 1.0
-    IMAGE_SSIM_WEIGHT = 0.4
-    IMAGE_LPIPS_WEIGHT = 0.05
-    WARMUP_EPOCHS = 5
+    EDGE_LOSS_WEIGHT = P.EDGE_LOSS_WEIGHT
+    IMAGE_L1_WEIGHT = P.IMAGE_L1_WEIGHT
+    IMAGE_SSIM_WEIGHT = P.IMAGE_SSIM_WEIGHT
+    IMAGE_LPIPS_WEIGHT = P.IMAGE_LPIPS_WEIGHT
+    WARMUP_EPOCHS = P.WARMUP_EPOCHS
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -454,7 +454,7 @@ def main():
     fid_fn   = FrechetInceptionDistance(normalize=False).to(device)
     for p in lpips_fn.parameters(): p.requires_grad = False
 
-    # Optimizer + scheduler + training loop: shared pre-search setup (presearch.py)
+    # Optimizer + scheduler + training loop: shared setup (shared_setup.py)
     P.apply_to_config(cfg)
     optimizer, scheduler = P.make_optimizer_and_scheduler(model)
     scaler = torch.amp.GradScaler('cuda')

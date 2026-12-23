@@ -154,11 +154,11 @@ All learned baselines use the same 1→8 splits, preprocessing and metrics as Pr
 | w/o SWT | `python experiments/ablations/run_ablation_final.py --mode no_swt --gpu 0` | `ablations/no_swt.json` |
 | w/o SWT + Refinement | `... --mode no_swt_no_refine` | `ablations/no_swt_no_refine.json` |
 
-All variants share one training setup, defined in `experiments/ablations/presearch.py`: the pre-search hyperparameters (the defaults of `train_final.py`):
-- AdamW, lr 2e-4, weight decay 1e-4
-- batch 2 with gradient accumulation 4 (effective batch 8), AMP
-- up to 150 epochs: 5-epoch warm-up, then cosine annealing
-- early stopping on validation PSNR, patience 30, after epoch 30
-- loss weights λe = 0.15, λs = 0.4, λp = 0.05
+All variants share one training setup, defined in `experiments/ablations/shared_setup.py`: the Optuna-selected hyperparameters of the full model (identical to `config.py`):
+- AdamW, lr 6.46e-4, weight decay 2.57e-3
+- batch 2 with gradient accumulation 2 (effective batch 4), AMP
+- up to 100 epochs: 5-epoch warm-up, then cosine annealing
+- early stopping on validation PSNR, patience 20, monitored from the first epoch
+- loss weights λe = 0.242, λs = 0.600, λp = 0.058
 
 Each variant removes only the component it names and keeps adaptive band weighting. The exception is "Uniform Band Weighting", whose only change is fixed band weights of 0.25. Variants without SWT use the image-domain losses only.

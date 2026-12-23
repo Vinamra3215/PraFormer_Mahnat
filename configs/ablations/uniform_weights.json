@@ -2,38 +2,38 @@
   "variant": "Uniform Band Weighting",
   "cli": "python experiments/ablations/train_uniform_weights.py",
   "band_weights": "fixed at 0.25 (the only change from the Full Model)",
-  "shared_settings": "experiments/ablations/presearch.py (identical for every variant; pre-search defaults of train_final.py)",
+  "shared_settings": "experiments/ablations/shared_setup.py (identical for every variant; Optuna-selected configuration of config.py)",
   "data": "1-8_pairs_corrected_single",
   "optimizer": {
     "type": "AdamW",
-    "lr": 0.0002,
-    "weight_decay": 0.0001,
+    "lr": 0.0006462962873044856,
+    "weight_decay": 0.0025673545130057303,
     "betas": [
       0.9,
       0.999
     ]
   },
   "batch_size": 2,
-  "grad_accum": 4,
-  "effective_batch": 8,
+  "grad_accum": 2,
+  "effective_batch": 4,
   "amp": "fp16 autocast + GradScaler",
   "grad_clip": "none",
   "schedule": {
-    "max_epochs": 150,
+    "max_epochs": 100,
     "warmup": "5-epoch LinearLR from 0.01x",
-    "then": "CosineAnnealingLR, T_max=145"
+    "then": "CosineAnnealingLR, T_max=95"
   },
   "early_stopping": {
     "monitor": "val PSNR (mean per slice)",
-    "patience": 30,
-    "min_epochs": 30
+    "patience": 20,
+    "min_epochs": 0
   },
   "augmentation": "random horizontal/vertical flips (p=0.5) on training pairs",
   "loss_weights": {
     "image_charbonnier": 1.0,
-    "edge": 0.15,
-    "image_ssim": 0.4,
-    "image_lpips": 0.05
+    "edge": 0.24234413153658713,
+    "image_ssim": 0.6003681017550004,
+    "image_lpips": 0.05763013899139803
   },
   "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images"
 }

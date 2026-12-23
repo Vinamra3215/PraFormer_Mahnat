@@ -20,7 +20,7 @@ from ablation_models import ABLATION_MODELS, ABLATION_NAMES
 from dwt_utils import SWTProcessor
 from losses import AdaptiveBandLoss          # the Full Model's loss (adaptive band weights)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import presearch as P                         # shared pre-search hyperparameters
+import shared_setup as P                       # shared Optuna-selected hyperparameters
 
 T1_DATA = "/home/B24CM1068/Vinamra_Parneeka_root/dataset/1-8_pairs_corrected_single"
 ABLATION_ROOT = "/home/B24CM1068/Vinamra_Parneeka_root/Generalizations/Ablation_Study"
@@ -39,11 +39,11 @@ class ModelConfig:
     DROPOUT = 0.1
     INITIAL_BAND_WEIGHTS = {"LL": 0.25, "LH": 0.25, "HL": 0.25, "HH": 0.25}
     EPSILON = 1e-6
-    EDGE_LOSS_WEIGHT = 0.15
-    IMAGE_L1_WEIGHT = 1.0
-    IMAGE_SSIM_WEIGHT = 0.4
-    IMAGE_LPIPS_WEIGHT = 0.05
-    WARMUP_EPOCHS = 5
+    EDGE_LOSS_WEIGHT = P.EDGE_LOSS_WEIGHT
+    IMAGE_L1_WEIGHT = P.IMAGE_L1_WEIGHT
+    IMAGE_SSIM_WEIGHT = P.IMAGE_SSIM_WEIGHT
+    IMAGE_LPIPS_WEIGHT = P.IMAGE_LPIPS_WEIGHT
+    WARMUP_EPOCHS = P.WARMUP_EPOCHS
 
 
 class MRIDataset(Dataset):
@@ -204,7 +204,7 @@ def train_ablation(variant_key, gpu):
     val_loader = DataLoader(val_ds, batch_size=P.BATCH_SIZE, shuffle=False,
                             num_workers=4, pin_memory=True)
 
-    # Identical pre-search setup for every variant; adaptive band weighting is kept.
+    # Identical shared setup (shared_setup.py) for every variant; adaptive band weighting is kept.
     optimizer, scheduler = P.make_optimizer_and_scheduler(model)
     criterion = AdaptiveBandLoss(cfg).to(device)
     swt_target = SWTProcessor(level=cfg.SWT_LEVEL).to(device)
