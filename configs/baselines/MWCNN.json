@@ -2,18 +2,39 @@
   "method": "MWCNN",
   "script": "experiments/baselines/MWCNN/train_mwcnn.py",
   "n_feats": 64,
-  "loss": "L1",
-  "optimizer": {
-    "type": "AdamW",
-    "lr": 0.0002,
-    "weight_decay": 0.0001
+  "loss": "L1 + 0.4 (1 - SSIM)",
+  "tuning": {
+    "sampler": "Optuna TPE (seed 42, 8 startup trials)",
+    "pruner": "MedianPruner(n_startup_trials=5, n_warmup_steps=1)",
+    "trials": 24,
+    "epochs_per_trial": 4,
+    "train_subset": "random 20% of 1-8 train (seed 42)",
+    "objective": "best val PSNR on full 1-8 val (2,160); test never used",
+    "protocol": "identical to PraFormer (configs/optuna_search_praformer.json)",
+    "scheduler_during_tuning": "LinearLR warm-up then CosineAnnealingLR"
   },
-  "schedule": "3-epoch LinearLR warm-up then CosineAnnealingLR",
-  "batch_size": 4,
-  "max_epochs": 50,
-  "early_stopping": {
-    "monitor": "val PSNR",
-    "patience": 15
+  "search_space": {
+    "lr": "loguniform[5e-5,1e-3]",
+    "weight_decay": "loguniform[1e-6,1e-2]",
+    "batch_size": [
+      2,
+      4,
+      8
+    ]
+  },
+  "trial_0_defaults": {
+    "lr": 0.0002,
+    "weight_decay": 0.0001,
+    "batch_size": 4
+  },
+  "final_training": {
+    "optimizer": "AdamW (lr and weight decay from the search)",
+    "schedule": "3-epoch LinearLR warm-up then CosineAnnealingLR",
+    "max_epochs": 50,
+    "early_stopping": {
+      "monitor": "val PSNR",
+      "patience": 15
+    }
   },
   "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images"
 }

@@ -3,7 +3,7 @@
 NAFNet — Optuna HP Search + Full Training + Evaluation
 =======================================================
 Competing method pipeline on GPU 0.
-  Phase 1: Baseline → Phase 2: Optuna (15 trials, 10 epochs)
+  Phase 1: Baseline → Phase 2: Optuna (24 trials, 4 epochs, 20% subset)
   Phase 3: Full training (50 epochs, patience=20)
   Phase 4: Evaluation on val + test (PSNR/SSIM/LPIPS/FID)
 """
@@ -46,7 +46,10 @@ from nafnet_arch import NAFNet
 
 SEED = 42
 GPU_ID = 0
-TUNE_EPOCHS = 10; TUNE_SUBSET = 4000; N_TRIALS = 15; PATIENCE_TUNE = 6
+# Same Optuna protocol as PraFormer (experiments/t1_synthetic/optuna_tune_1to8.py):
+# TPE (seed 42, 8 startup trials), median pruning, 24 trials x 4 epochs on a random 20% of
+# the 1-8 training pairs, objective = best PSNR on the full 1-8 validation set.
+TUNE_EPOCHS = 4; TUNE_FRAC = 0.20; N_TRIALS = 24; PATIENCE_TUNE = 6
 NUM_EPOCHS = 50; PATIENCE = 20; VIS_EVERY = 5; NUM_VIS_EVAL = 10
 
 random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
@@ -205,7 +208,8 @@ def main():
 
     full_train_ds = MRIDataset('train'); val_ds = MRIDataset('val'); test_ds = MRIDataset('test')
     rng = np.random.RandomState(SEED)
-    subset_idx = rng.choice(len(full_train_ds), size=min(TUNE_SUBSET, len(full_train_ds)), replace=False).tolist()
+    subset_idx = np.sort(rng.choice(len(full_train_ds), size=int(len(full_train_ds) * TUNE_FRAC),
+                                      replace=False)).tolist()
     train_subset = Subset(full_train_ds, subset_idx)
     print(f"  HP tuning subset: {len(train_subset)} / {len(full_train_ds)}")
     tune_loader = DataLoader(train_subset, batch_size=8, shuffle=True, num_workers=4, pin_memory=True, drop_last=True)
@@ -231,7 +235,7 @@ def main():
 
     # PHASE 2: OPTUNA
     print(f"\n{'='*70}\n  PHASE 2: Optuna TPE Search ({N_TRIALS} trials)\n{'='*70}", flush=True)
-    study = optuna.create_study(direction="maximize", sampler=TPESampler(seed=SEED, n_startup_trials=4), pruner=MedianPruner(n_startup_trials=3, n_warmup_steps=3), study_name="nafnet_hp")
+    study = optuna.create_study(direction="maximize", sampler=TPESampler(seed=SEED, n_startup_trials=8), pruner=MedianPruner(n_startup_trials=5, n_warmup_steps=1), study_name="nafnet_hp")
     study.enqueue_trial({"lr": 2e-4, "batch_size": 4, "width": 32, "middle_blk_num": 1, "weight_decay": 1e-4})
     objective = create_objective(train_subset, val_loader, psnr_fn, ssim_fn, lpips_fn)
     study.optimize(objective, n_trials=N_TRIALS, show_progress_bar=False)

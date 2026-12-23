@@ -137,7 +137,13 @@ BraTS data must be obtained from BraTS under its own terms.
 | MWCNN | `baselines/MWCNN/train_mwcnn.py` |
 | BM3D | `baselines/BM3D/eval_bm3d.py` |
 
-All learned baselines use the same 1→8 splits, preprocessing and metrics as PraFormer. `configs/baselines/<M>.json` lists each method's training settings. The pipeline scripts run the hyperparameter search, the final training and the test evaluation in sequence.
+All learned baselines use the same 1→8 splits, preprocessing and metrics as PraFormer. Every script (the five pipelines and `train_dncnn.py` / `train_mwcnn.py`) runs the hyperparameter search, the final training and the test evaluation in sequence. The search uses the same Optuna protocol as PraFormer (`configs/optuna_search_praformer.json`):
+- TPE sampler (seed 42, 8 startup trials) with median pruning (5 startup trials, 1 warm-up epoch)
+- 24 trials of 4 epochs each on a random 20% of the 1→8 training pairs (seed 42)
+- objective: best PSNR on the full 1→8 validation set; the test set is never used
+- trial 0 is each method's default setting; the search space is method-specific
+
+`configs/baselines/<M>.json` lists each method's search space and training settings. BM3D has no learned parameters and is not tuned.
 
 `baselines/DnCNN/models.py` comes from DnCNN-PyTorch and is GPL-3.0.
 

@@ -2,16 +2,39 @@
   "method": "DnCNN",
   "script": "experiments/baselines/DnCNN/train_dncnn.py",
   "num_layers": 17,
-  "loss": "MSE",
-  "optimizer": {
-    "type": "Adam",
-    "lr": 0.001
+  "loss": "MSE on the noise residual",
+  "tuning": {
+    "sampler": "Optuna TPE (seed 42, 8 startup trials)",
+    "pruner": "MedianPruner(n_startup_trials=5, n_warmup_steps=1)",
+    "trials": 24,
+    "epochs_per_trial": 4,
+    "train_subset": "random 20% of 1-8 train (seed 42)",
+    "objective": "best val PSNR on full 1-8 val (2,160); test never used",
+    "protocol": "identical to PraFormer (configs/optuna_search_praformer.json)",
+    "scheduler_during_tuning": "constant lr (10x decay at epoch 30)"
   },
-  "batch_size": 8,
-  "max_epochs": 50,
-  "early_stopping": {
-    "monitor": "val PSNR",
-    "patience": 15
+  "search_space": {
+    "lr": "loguniform[5e-5,2e-3]",
+    "weight_decay": "loguniform[1e-6,1e-2]",
+    "batch_size": [
+      4,
+      8,
+      16
+    ]
+  },
+  "trial_0_defaults": {
+    "lr": 0.001,
+    "weight_decay": 1e-06,
+    "batch_size": 8
+  },
+  "final_training": {
+    "optimizer": "Adam (lr and weight decay from the search)",
+    "lr_schedule": "10x decay at epoch 30",
+    "max_epochs": 50,
+    "early_stopping": {
+      "monitor": "val PSNR",
+      "patience": 15
+    }
   },
   "evaluation": "target-p99 scaling, clip [0,1]; PSNR (data range 1); torchmetrics SSIM (11x11 Gaussian, sigma 1.5); AlexNet LPIPS on 2x-1; FID on 8-bit images"
 }

@@ -4,12 +4,14 @@
   "architecture": "experiments/baselines/FSQ_VQVAE/",
   "data": "1-8_pairs_corrected_single",
   "tuning": {
-    "sampler": "Optuna TPE",
-    "trials": 15,
-    "objective": "val PSNR on full 1-8 val",
-    "scheduler_during_tuning": "CosineAnnealingLR",
-    "epochs_per_trial": 10,
-    "train_subset_pairs": 4000
+    "sampler": "Optuna TPE (seed 42, 8 startup trials)",
+    "pruner": "MedianPruner(n_startup_trials=5, n_warmup_steps=1)",
+    "trials": 24,
+    "epochs_per_trial": 4,
+    "train_subset": "random 20% of 1-8 train (seed 42)",
+    "objective": "best val PSNR on full 1-8 val (2,160); test never used",
+    "protocol": "identical to PraFormer (configs/optuna_search_praformer.json)",
+    "scheduler_during_tuning": "CosineAnnealingLR"
   },
   "search_space": {
     "lr": "loguniform[5e-5,5e-4]",
@@ -42,6 +44,7 @@
       8
     ]
   },
+  "selected_hyperparameters_note": "hyperparameters selected by the earlier search; to be replaced by the output of the 24-trial search (best_hp.json / optuna_trials.json) after re-running",
   "final_training": {
     "max_epochs": 50,
     "early_stopping": {
