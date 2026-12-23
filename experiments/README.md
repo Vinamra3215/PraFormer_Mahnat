@@ -25,13 +25,12 @@ All evaluation uses the same protocol:
 - LPIPS uses AlexNet on inputs mapped to [−1, 1].
 - FID is computed on 8-bit images.
 
-## 1. Main model: synthetic T1, 1-NSA → 8-NSA (Table 2)
+## 1. Main model: synthetic T1, 1-NSA → 8-NSA (Table 1)
 
 | Step | Command | Config |
 |---|---|---|
 | Hyperparameter search (24 TPE trials) | `python experiments/t1_synthetic/optuna_tune_1to8.py --gpu 0 --out <dir>` | `optuna_search_praformer.json` |
 | Final training with the best trial | `bash experiments/t1_synthetic/run_optuna_pipeline.sh` (runs search, then training) | `praformer_t1_optuna.json` |
-| Pre-search model | `python experiments/t1_synthetic/train_final.py` (defaults) | `praformer_t1_presearch.json` |
 
 `run_optuna_pipeline.sh` changes into the code folder and runs `optuna_tune_1to8.py` and `train_final.py` from there. Before running it:
 - Copy both scripts to the repository root.
@@ -41,7 +40,7 @@ All evaluation uses the same protocol:
 
 The top-level `train.py` and `evaluate.py` use the same settings (`config.py`) and the same evaluation protocol. Training the main model needs only the two commands in the top-level README.
 
-## 2. Real repetitions, leave-one-out 1 → 2 NSA (Table 2, lower block)
+## 2. Real repetitions, leave-one-out 1 → 2 NSA (Table 1, lower block)
 
 **Data.** Build the LOO pairs from the M4Raw T1 repetitions:
 
@@ -89,7 +88,7 @@ python experiments/t1_to_t2/run_t2_zs_fs.py       # zero-shot + few-shot (10% tr
 python experiments/t1_to_t2/run_t2_fulltrain.py   # full T2 training set, 50 epochs, AMP
 ```
 
-Data: `1-8_T2_pairs_corrected_single` (built by `preprocessing/`). `T1_CKPT` is a PraFormer T1 checkpoint. Settings are under `t1_to_t2` in `configs/transfer.json`.
+Data: `1-8_T2_pairs_corrected_single` (built by `preprocessing/`). `T1_CKPT` is the PraFormer T1 checkpoint used for all transfer runs (its training settings are in `configs/praformer_t1_presearch.json`). Settings are under `t1_to_t2` in `configs/transfer.json`.
 
 ## 4. Brain → knee transfer (fastMRI)
 
@@ -117,7 +116,7 @@ Test noise: `eval_with_std.py` adds Rician noise to each test slice, with σ est
 
 Method notes:
 - DnCNN predicts the noise, so it is wrapped to return `input − noise`.
-- BM3D has no training. It uses `sigma_psd = std(noisy − clean)` per slice, as in the Table 2 BM3D evaluation, and runs on `--workers` CPU processes.
+- BM3D has no training. It uses `sigma_psd = std(noisy − clean)` per slice, as in the Table 1 BM3D evaluation, and runs on `--workers` CPU processes.
 
 Before step 2:
 - Set `SEGRESNET_CKPT` to the checkpoint from step 1.
@@ -125,7 +124,7 @@ Before step 2:
 
 BraTS data must be obtained from BraTS under its own terms.
 
-## 6. Baselines (Table 2)
+## 6. Baselines (Table 1)
 
 | Method | Script |
 |---|---|

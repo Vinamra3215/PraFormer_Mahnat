@@ -6,12 +6,12 @@ A lightweight (0.83M parameters) MRI denoising model that combines **Stationary 
 
 PraFormer decomposes each input slice into four SWT sub-bands (LL, LH, HL, HH) and processes them with specialised sub-networks:
 
-- **LL Encoder**: CNN + Sobel gradient features for low-frequency structural content
-- **Mid-Frequency Transformer**: Cross-attention Restormer blocks for LH/HL detail bands, guided by LL features
-- **HH Gate**: Multi-scale dilated convolutions with LL-guided gating for high-frequency noise suppression
-- **Refinement CNN**: Final residual refinement in the image domain
+- **Branch 1 – LL Encoder**: LL Feature Encoder + Sobel Edge Extractor, fused into the shared context tensor A
+- **Branch 2 – Mid-Frequency Transformer**: 4 Cross-Restormer Blocks for the LH/HL bands, with LL-guided cross-attention to A
+- **Branch 3 – Edge-Enhanced HH Gate**: multi-scale dilated convolutions and an LL-guided sigmoid mask from A for the HH band
+- **Refinement CNN**: residual refinement in the image domain
 
-The sub-band outputs are recombined via inverse SWT, followed by a lightweight refinement network.
+The sub-band outputs are de-normalised and recombined via the adjoint SWT synthesis, followed by the lightweight refinement CNN.
 
 ## Project Structure
 
@@ -19,10 +19,10 @@ The sub-band outputs are recombined via inverse SWT, followed by a lightweight r
 PraFormer/
 ├── model/
 │   ├── full_model.py        # HierarchicalRestormer (main model)
-│   ├── ll_encoder.py        # LL sub-band encoder
-│   ├── mid_transformer.py   # LH/HL cross-attention transformer
-│   ├── restormer_block.py   # CrossRestormerBlock, CrossMDTA, GatedDconvFFN
-│   └── hh_gate.py           # Edge-enhanced HH gating module
+│   ├── ll_encoder.py        # Branch 1: LL Encoder
+│   ├── mid_transformer.py   # Branch 2: Mid-Frequency Transformer (LH/HL)
+│   ├── restormer_block.py   # Cross-Restormer Block (CrossRestormerBlock, CrossMDTA, GatedDconvFFN)
+│   └── hh_gate.py           # Branch 3: Edge-Enhanced HH Gate
 ├── config.py                # Model & training configuration
 ├── dataset.py               # MRI paired dataset loader
 ├── dwt_utils.py             # Stationary Wavelet Transform (SWT) processor
@@ -40,7 +40,7 @@ PraFormer/
 ## Installation
 
 ```bash
-git clone https://github.com/MRI-Brain-Synthesis/PraFormer.git
+git clone https://github.com/Vinamra3215/PraFormer.git
 cd PraFormer
 pip install -r requirements.txt
 ```
@@ -60,7 +60,7 @@ All hyperparameters are defined in `config.py`. They are the values used in the 
 | `PATIENCE` | 20 | Early-stopping patience on validation PSNR, monitored from epoch 1 |
 | `DROPOUT` | 0.1 | Dropout rate |
 | `MID_DIM` | 96 | Transformer hidden dimension |
-| `NUM_TRANSFORMER_BLOCKS` | 4 | Number of CrossRestormerBlocks |
+| `NUM_TRANSFORMER_BLOCKS` | 4 | Number of Cross-Restormer Blocks |
 | `SWT_LEVEL` | 1 | SWT decomposition level |
 
 ### Loss Weights

@@ -56,11 +56,9 @@
         "weight_decay": 0.0001
       },
       "scheduler": "ReduceLROnPlateau(max, patience 8, factor 0.5)",
-      "early_stopping": {
-        "patience": 25
-      },
       "amp": "fp16",
-      "grad_clip": 1.0
+      "grad_clip": 1.0,
+      "checkpoint": "best validation PSNR over a fixed 50-epoch schedule (no early stopping)"
     },
     "loss": "L1 1.0 + SSIM 0.4 + Sobel edge 0.15 + LPIPS 0.05 (image domain only)"
   },

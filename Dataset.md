@@ -61,7 +61,7 @@ flowchart TD
 
 | Run | Training data | Checkpoint selection |
 |---|---|---|
-| **PraFormer T1, Optuna-tuned (paper Table 2)** | 1→8 train | 1→8 val; patience 20 from epoch 1 → **best epoch 65, stopped at 85** |
+| **PraFormer T1, Optuna-tuned (paper Table 1)** | 1→8 train | 1→8 val; patience 20 from epoch 1 → **best epoch 65, stopped at 85** |
 | Optuna search (24 trials × 4 epochs) | 20% of 1→8 train | full 1→8 val (test never used) |
 | Competitors (8 methods) | 1→8 train | own val |
 | Ablations | 1→8 train | 1→8 val |
@@ -80,7 +80,7 @@ flowchart TD
 | `m4raw/buildpairs.py` → `m4raw/build_loo_dataset.py` | `processed/` → `processed_loo/` (real 1→2 LOO) |
 | `m4raw/split_info_T1_T2_1to8.txt`, `knee/split_info_knee.txt` | patient lists for each split |
 | `knee/1-8_buildpairs_corrected_single_knee.py` | knee 1→8 pairs |
-| `brats/seg_t1ce_downstream.py` | BraTS slices, noise, fine-tuning and segmentation evaluation |
+| `../experiments/segmentation/` | BraTS slices, noise, fine-tuning and segmentation evaluation (see `experiments/README.md`, section 5) |
 | `common/rician_noise.py` | σ estimator and Rician model (reproduces the stored pairs exactly) |
 | `common/intensity_normalization.py` | load-time p99 normalisation and flips |
 

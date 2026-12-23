@@ -211,7 +211,7 @@ def _bm3d_one(args):
     import bm3d
     from threadpoolctl import threadpool_limits
     noisy, clean = args
-    sigma = float(np.std(noisy - clean))   # as in the Table 2 BM3D evaluation
+    sigma = float(np.std(noisy - clean))   # as in the Table 1 BM3D evaluation
     with threadpool_limits(1):
         out = bm3d.bm3d(noisy, sigma_psd=sigma, stage_arg=bm3d.BM3DStages.ALL_STAGES)
     return np.clip(out, 0, 1).astype(np.float32)

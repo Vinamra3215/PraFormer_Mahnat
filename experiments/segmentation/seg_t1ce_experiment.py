@@ -27,9 +27,7 @@ CROP_SIZE = 240
 
 COMPETING_CKPTS = {
     "NAFNet": "/home/B24CM1068/Vinamra_Parneeka_root/competing_methods/NAFNet/checkpoints/best_model.pth",
-    "MambaIR": "/home/B24CM1068/Vinamra_Parneeka_root/competing_methods/MambaIR/checkpoints/best_model.pth",
     "FSQ_VQVAE": "/home/B24CM1068/Vinamra_Parneeka_root/competing_methods/FSQ_VQVAE/checkpoints/best_model.pth",
-    "IR_SDE": "/home/B24CM1068/Vinamra_Parneeka_root/competing_methods/IR_SDE/checkpoints/best_model.pth",
     "Restormer": "/home/B24CM1068/Vinamra_Parneeka_root/competing_methods/Restormer/checkpoints/best_model.pth",
 }
 OUR_CKPT = "/home/B24CM1068/Vinamra_Parneeka_root/Generalizations/Our_Model/checkpoints/best_model.pth"
@@ -76,27 +74,11 @@ def build_model(name, device):
         from nafnet_arch import NAFNet
         return NAFNet(img_channel=1, width=32, middle_blk_num=1,
                       enc_blk_nums=[2,2,4,8], dec_blk_nums=[2,2,2,2]).to(device)
-    elif name == "MambaIR":
-        sys.path.insert(0, os.path.join(COMP_SRC, "MambaIR"))
-        from mambair_arch import MambaIR
-        return MambaIR(img_size=256, in_chans=1, embed_dim=48,
-                       depths=(6,6,6,6), d_state=16, mlp_ratio=2.,
-                       drop_path_rate=0.1, resi_connection='1conv').to(device)
     elif name == "FSQ_VQVAE":
         sys.path.insert(0, os.path.join(COMP_SRC, "FSQ_VQVAE"))
         from fsq_vqvae_arch import FSQ_VQVAE
         return FSQ_VQVAE(in_ch=1, base_ch=64, levels=[8,8,8,8,8],
                          num_res_blocks=2).to(device)
-    elif name == "IR_SDE":
-        sys.path.insert(0, os.path.join(COMP_SRC, "IR_SDE"))
-        from unet_arch import SDEUNet
-        class SDEWrapper(nn.Module):
-            def __init__(self):
-                super().__init__()
-                self.net = SDEUNet(in_ch=1, base_ch=32, ch_mult=(1,2,4,8), num_res_blocks=2)
-            def forward(self, x):
-                return self.net(x, mu=x, t=torch.zeros(x.shape[0], device=x.device))
-        return SDEWrapper().to(device)
     elif name == "Restormer":
         sys.path.insert(0, os.path.join(COMP_SRC, "Restormer"))
         from restormer_arch import Restormer
@@ -232,7 +214,7 @@ def finetune_denoiser(name, ckpt_path, train_ds, device, out_dir, epochs=15):
     os.makedirs(os.path.dirname(ft_ckpt), exist_ok=True)
     model = load_model(name, ckpt_path, device)
     model.train()
-    bs = 2 if name == "MambaIR" else 8
+    bs = 8
     loader = DataLoader(train_ds, batch_size=bs, shuffle=True, num_workers=2, pin_memory=True, drop_last=True)
     optimizer = optim.AdamW(model.parameters(), lr=5e-5, weight_decay=1e-5)
     scaler = torch.amp.GradScaler('cuda')
@@ -338,7 +320,7 @@ def main():
 
     if args.phase in ["finetune", "all"]:
         print("\n" + "="*65)
-        print("PHASE 2: Fine-tuning 6 denoisers on T1ce (5% data)")
+        print("PHASE 2: Fine-tuning denoisers on T1ce (5% data)")
         print("="*65)
         ft_ds = T1ceSliceDataset(ft_train_pats, for_seg=False, augment=True)
 
@@ -368,7 +350,7 @@ def main():
         results["Clean"] = evaluate_segmentation(seg_model, None, test_pats, device, "Clean")
         print(f"   Clean Dice: {results['Clean']['Mean']:.4f}")
 
-        model_names = ["Ours", "NAFNet", "MambaIR", "FSQ_VQVAE", "IR_SDE", "Restormer"]
+        model_names = ["Ours", "NAFNet", "FSQ_VQVAE", "Restormer"]
         for name in model_names:
             ft_ckpt = os.path.join(OUTPUT_ROOT, "denoisers", name, "best_model.pth")
             if not os.path.exists(ft_ckpt):

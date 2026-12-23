@@ -1,5 +1,5 @@
 {
-  "description": "PraFormer, synthetic T1 1-NSA->8-NSA, Optuna-tuned configuration (paper Table 2)",
+  "description": "PraFormer, synthetic T1 1-NSA->8-NSA, Optuna-tuned configuration (paper Table 1)",
   "script": "train.py + config.py at the repository root (identical settings); the original run used experiments/t1_synthetic/train_final.py with the SWT_* environment variables below",
   "data": "1-8_pairs_corrected_single: train 15,840 / val 2,160 / test 4,752",
   "model": "HierarchicalRestormer (model/full_model.py)",

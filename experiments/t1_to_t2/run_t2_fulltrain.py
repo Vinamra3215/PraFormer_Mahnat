@@ -126,8 +126,9 @@ def main():
     optimizer = optim.AdamW(model.parameters(), lr=Cfg.LEARNING_RATE, weight_decay=WEIGHT_DECAY)
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', patience=8, factor=0.5, min_lr=1e-7)
     scaler = GradScaler("cuda")
-    best_psnr = -1; best_epoch = 0; no_improve = 0
+    best_psnr = -1; best_epoch = 0
 
+    # Fixed 50-epoch schedule (no early stopping); the best-val-PSNR checkpoint is kept.
     for epoch in range(1, 51):
         model.train(); epoch_loss = 0
         for inp,tgt in tqdm(train_loader, desc=f"  E{epoch}/50", leave=False):
@@ -147,12 +148,9 @@ def main():
         mp = np.mean(val_psnr); scheduler.step(mp)
         print(f"  E{epoch:3d} | Loss={epoch_loss/len(train_loader):.4f} | Val PSNR={mp:.2f} | LR={optimizer.param_groups[0]['lr']:.2e}", flush=True)
         if mp > best_psnr:
-            best_psnr = mp; best_epoch = epoch; no_improve = 0
+            best_psnr = mp; best_epoch = epoch
             torch.save({"epoch":epoch,"state_dict":model.state_dict(),"best_psnr":best_psnr}, os.path.join(ft_dir,"checkpoints","best_model.pth"))
             print(f"    -> Best (PSNR={best_psnr:.4f})", flush=True)
-        else:
-            no_improve += 1
-            if no_improve >= 25: print(f"    Early stopping at epoch {epoch}", flush=True); break
 
     # Evaluate
     ckpt = torch.load(os.path.join(ft_dir,"checkpoints","best_model.pth"), map_location=device, weights_only=False)
@@ -161,7 +159,7 @@ def main():
     os.makedirs(ft_dir, exist_ok=True)
     with open(os.path.join(ft_dir,"summary.txt"),"w") as f:
         f.write(f"Restormer-SWT (Full-Train T1→T2) -- Test Evaluation\n{'='*60}\n")
-        f.write(f"Best epoch: {best_epoch}  |  Params: {n_params/1e6:.2f}M  |  Full train ({len(train_ds)} samples)  |  50 epochs  |  patience 25\n\n")
+        f.write(f"Best epoch: {best_epoch}  |  Params: {n_params/1e6:.2f}M  |  Full train ({len(train_ds)} samples)  |  50 epochs\n\n")
         f.write(f"Samples: {results['n_samples']}\n\n")
         f.write(f"{'Metric':<24} {'Input':>20} {'Output':>20}\n{'-'*64}\n")
         f.write(f"{'PSNR (dB)':<24} {results['psnr_in']:.4f} +/- {results['psnr_in_std']:.4f}   {results['psnr_out']:.4f} +/- {results['psnr_out_std']:.4f}\n")

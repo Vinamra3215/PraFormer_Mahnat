@@ -1,5 +1,5 @@
 {
-  "description": "PraFormer pre-search configuration (train_final.py defaults); reference for the ablations; checkpoint used by the T2, knee and segmentation transfer runs",
+  "description": "PraFormer T1 checkpoint used to initialise the T2, knee and segmentation transfer runs (train_final.py defaults)",
   "script": "experiments/t1_synthetic/train_final.py (defaults)",
   "model": "HierarchicalRestormer (model/full_model.py)",
   "params": 826835,

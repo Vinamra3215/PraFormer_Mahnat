@@ -303,13 +303,12 @@ def main():
     full_train_ds = PairedDataset(os.path.join(KNEE_DATA, "train"), augment=True)
     full_val_ds = PairedDataset(os.path.join(KNEE_DATA, "val"))
 
-    # 10% subset
-    # server-85: train/val folders hold only the seed-42 10% subset; restore the
-    # exact original Subset order (computed with RandomState(42) on the full lists).
-    _pos_t = {os.path.basename(f): i for i, f in enumerate(full_train_ds.files)}
-    _pos_v = {os.path.basename(f): i for i, f in enumerate(full_val_ds.files)}
-    train_idx = np.array([_pos_t[l.strip()] for l in open(os.path.join(KNEE_DATA, "train_subset_order.txt")) if l.strip()])
-    val_idx = np.array([_pos_v[l.strip()] for l in open(os.path.join(KNEE_DATA, "val_subset_order.txt")) if l.strip()])
+    # 10% subset, drawn with a fixed seed (42) from the full train / val lists
+    n_train = max(1, int(len(full_train_ds) * 0.1))
+    n_val = max(1, int(len(full_val_ds) * 0.1))
+    rng = np.random.RandomState(SEED)
+    train_idx = rng.choice(len(full_train_ds), size=n_train, replace=False)
+    val_idx = rng.choice(len(full_val_ds), size=n_val, replace=False)
     fs_train_ds = Subset(full_train_ds, train_idx)
     fs_val_ds = Subset(full_val_ds, val_idx)
     print(f"  10% train: {len(fs_train_ds)} | 10% val: {len(fs_val_ds)}", flush=True)
