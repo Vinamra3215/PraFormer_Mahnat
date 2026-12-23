@@ -1,40 +1,55 @@
-# PraFormer: Hierarchical MRI Denoising via Stationary Wavelet Transform and Restormer
+# PraFormer: A Lightweight Subband-Specialized Wavelet-Domain Transformer for High-Fidelity MRI Restoration from a Single Acquisition
 
-A lightweight (0.83M parameters) MRI denoising model that combines **Stationary Wavelet Transform (SWT)** decomposition with a **Restormer**-based hierarchical architecture for effective noise removal in MRI images.
+PraFormer (0.83M parameters) restores a high-NSA-equivalent MRI slice from a single 1-NSA acquisition. It decomposes the input with a **Stationary Wavelet Transform (SWT)** and processes each frequency subband with a specialised branch.
 
 ## Architecture
 
-PraFormer decomposes each input slice into four SWT sub-bands (LL, LH, HL, HH) and processes them with specialised sub-networks:
-
-- **Branch 1 – LL Encoder**: LL Feature Encoder + Sobel Edge Extractor, fused into the shared context tensor A
-- **Branch 2 – Mid-Frequency Transformer**: 4 Cross-Restormer Blocks for the LH/HL bands, with LL-guided cross-attention to A
-- **Branch 3 – Edge-Enhanced HH Gate**: multi-scale dilated convolutions and an LL-guided sigmoid mask from A for the HH band
-- **Refinement CNN**: residual refinement in the image domain
-
-The sub-band outputs are de-normalised and recombined via the adjoint SWT synthesis, followed by the lightweight refinement CNN.
+1. **Stage 1 – SWT decomposition:** single-level Haar SWT (stride 1) into four full-resolution subbands (LL, LH, HL, HH), each normalised by its standard deviation.
+2. **Stage 2 – three branches:**
+   - **Branch 1 – LL Encoder:** LL Feature Encoder + Sobel Edge Extractor, fused into the shared anatomical context tensor A
+   - **Branch 2 – Mid-Frequency Transformer:** 4 Cross-Restormer Blocks for the LH/HL bands (self-attention, cross-attention to A, gated FFN)
+   - **Branch 3 – Edge-Enhanced HH Gate:** multi-scale dilated convolutions and an LL-guided sigmoid mask from A for the HH band
+3. **Stage 3 – adjoint SWT synthesis:** the subbands are de-normalised with the input statistics and recombined into x̂.
+4. **Stage 4 – residual refinement:** y = x̂ + f_θ([x̂; x]), a three-layer CNN on x̂ concatenated with the input.
 
 ## Project Structure
 
 ```
 PraFormer/
 ├── model/
-│   ├── full_model.py        # HierarchicalRestormer (main model)
-│   ├── ll_encoder.py        # Branch 1: LL Encoder
-│   ├── mid_transformer.py   # Branch 2: Mid-Frequency Transformer (LH/HL)
-│   ├── restormer_block.py   # Cross-Restormer Block (CrossRestormerBlock, CrossMDTA, GatedDconvFFN)
-│   └── hh_gate.py           # Branch 3: Edge-Enhanced HH Gate
-├── config.py                # Model & training configuration
-├── dataset.py               # MRI paired dataset loader
-├── dwt_utils.py             # Stationary Wavelet Transform (SWT) processor
-├── losses.py                # Adaptive band loss + image-domain losses
-├── edge_loss.py             # Sobel edge + FFT high-frequency consistency loss
-├── train.py                 # Training script
-├── evaluate.py              # Evaluation script
-├── requirements.txt         # Dependencies
-├── configs/                 # Training settings for every run in the paper
-├── experiments/             # Scripts for the paper's experiments (see experiments/README.md)
-├── preprocessing/           # Dataset builders (see Dataset.md)
-└── README.md
+│   ├── full_model.py          # HierarchicalRestormer (PraFormer, Stages 1-4)
+│   ├── ll_encoder.py          # Branch 1: LL Encoder
+│   ├── mid_transformer.py     # Branch 2: Mid-Frequency Transformer (LH/HL)
+│   ├── restormer_block.py     # Cross-Restormer Block (CrossRestormerBlock, CrossMDTA, GatedDconvFFN)
+│   └── hh_gate.py             # Branch 3: Edge-Enhanced HH Gate
+├── config.py                  # Model and training configuration (paper values)
+├── dataset.py                 # Paired .npz dataset loader (p99 scaling, flips)
+├── dwt_utils.py               # SWT analysis and adjoint synthesis
+├── losses.py                  # Adaptive band loss + image-domain losses
+├── edge_loss.py               # Sobel edge + FFT high-frequency loss
+├── train.py                   # Train PraFormer (synthetic T1 1-NSA -> 8-NSA)
+├── evaluate.py                # Test-set PSNR / SSIM / LPIPS / FID
+├── requirements.txt
+├── Dataset.md                 # Datasets, splits and how they are built
+├── configs/
+│   ├── praformer_t1_optuna.json     # main model (Table 1)
+│   ├── optuna_search_praformer.json # hyperparameter search
+│   ├── praformer_t1_presearch.json  # T1 checkpoint used for the transfer runs
+│   ├── transfer.json                # LOO, T2, knee and segmentation settings
+│   ├── baselines/                   # one file per competing method
+│   └── ablations/                   # one file per ablation variant
+├── preprocessing/
+│   ├── m4raw/                 # M4Raw T1/T2 synthetic 1->8 pairs and real 1->2 LOO pairs
+│   ├── knee/                  # fastMRI knee synthetic 1->8 pairs
+│   └── common/                # Rician noise model, load-time normalisation
+└── experiments/               # Scripts for every experiment (see experiments/README.md)
+    ├── t1_synthetic/          # Optuna search + main T1 training           (Table 1)
+    ├── real_loo_1to2/         # real 1->2 NSA leave-one-out                (Table 1)
+    ├── baselines/             # BM3D, DnCNN, MWCNN, FSQ-VQVAE, DMID, NAFNet, Restormer, Pureformer (Table 1)
+    ├── ablations/             # factorial ablation                          (Table 3)
+    ├── segmentation/          # BraTS T1ce downstream segmentation         (Table 4)
+    ├── knee/                  # T1 brain -> knee transfer                  (Table 5)
+    └── t1_to_t2/              # T1 -> T2 transfer                          (Table 6)
 ```
 
 ## Installation
@@ -58,7 +73,6 @@ All hyperparameters are defined in `config.py`. They are the values used in the 
 | `NUM_EPOCHS` | 100 | Maximum epochs: 5-epoch linear warm-up, then cosine annealing over 95 |
 | `WARMUP_EPOCHS` | 5 | Linear warm-up from 0.01× to 1× the peak rate |
 | `PATIENCE` | 20 | Early-stopping patience on validation PSNR, monitored from epoch 1 |
-| `DROPOUT` | 0.1 | Dropout rate |
 | `MID_DIM` | 96 | Transformer hidden dimension |
 | `NUM_TRANSFORMER_BLOCKS` | 4 | Number of Cross-Restormer Blocks |
 | `SWT_LEVEL` | 1 | SWT decomposition level |
@@ -118,7 +132,7 @@ python evaluate.py
 ```
 
 Computes PSNR, SSIM, LPIPS and FID on the test set using the best checkpoint, with the paper's protocol:
-- Outputs and targets are rescaled by the target maximum and clipped to [0, 1].
+- Outputs and targets are compared on the [0, 1] scale of the dataset loader (99th percentile of the target, clipped).
 - PSNR uses data range 1.
 - SSIM uses torchmetrics (11×11 Gaussian window, σ = 1.5).
 - LPIPS uses AlexNet on inputs mapped to [−1, 1].
@@ -126,13 +140,13 @@ Computes PSNR, SSIM, LPIPS and FID on the test set using the best checkpoint, wi
 
 ## Reproducing the paper's experiments
 
-The `experiments/` folder holds the scripts that produced every result in the paper:
-- main T1 model and its hyperparameter search
-- real 1→2 NSA leave-one-out
-- T1→T2 transfer
-- fastMRI knee transfer
-- BraTS T1ce segmentation
-- all baselines and ablations
+| Paper | Experiment | Scripts |
+|---|---|---|
+| Table 1 (upper) | synthetic T1 1-NSA → 8-NSA, PraFormer and 8 competing methods | `train.py`, `experiments/t1_synthetic/`, `experiments/baselines/` |
+| Table 1 (lower) | real 1-NSA → 2-NSA leave-one-out | `experiments/real_loo_1to2/` |
+| Table 3 | factorial ablation | `experiments/ablations/` |
+| Table 4 | BraTS T1ce downstream segmentation | `experiments/segmentation/` |
+| Table 5 | T1 brain → knee transfer | `experiments/knee/` |
+| Table 6 | T1 → T2 transfer | `experiments/t1_to_t2/` |
 
-The `configs/` folder holds the training settings for each run. See [`experiments/README.md`](experiments/README.md) for the commands.
-
+Data preparation is described in [`Dataset.md`](Dataset.md). The `configs/` folder holds the settings of each run. See [`experiments/README.md`](experiments/README.md) for the commands.

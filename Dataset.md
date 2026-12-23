@@ -50,7 +50,7 @@ flowchart TD
   - Clean reference: the single volume for 213 patients; the mean of the volumes for 140 (in 138 of these the volumes are PD and PD-FS); the first volume for 11 whose volumes have different slice counts.
   - The no-signal threshold is 1e-8.
 - **Stored values.** The `.npz` files hold raw float32 magnitudes; nothing is normalised at build time.
-- **Load time (all methods).** Input and target are divided by the 99th percentile of the target and clipped to [0,1]. Training pairs get random horizontal/vertical flips (p = 0.5) in the T1, LOO and ablation scripts; the T2 and knee transfer scripts use no flips.
+- **Load time (all methods).** Input and target are divided by the 99th percentile of the target and clipped to [0,1]. Training pairs get random horizontal/vertical flips (p = 0.5) in every training script (T1, LOO, competitors, ablations, T2 and knee transfer).
 - **Metrics (all methods), on the [0,1] images.**
   - PSNR with data range 1.
   - SSIM: torchmetrics, 11×11 Gaussian window, σ = 1.5.
@@ -63,7 +63,7 @@ flowchart TD
 |---|---|---|
 | **PraFormer T1, Optuna-tuned (paper Table 1)** | 1→8 train | 1→8 val; patience 20 from epoch 1 → **best epoch 65, stopped at 85** |
 | Optuna search (24 trials × 4 epochs) | 20% of 1→8 train | full 1→8 val (test never used) |
-| Competitors (8 methods) | 1→8 train | own val |
+| Competitors (7 learned; BM3D has no training) | Optuna search on 20% of 1→8 train (24 trials × 4 epochs, as for PraFormer), then 1→8 train | 1→8 val |
 | Ablations | 1→8 train | 1→8 val |
 | Real 1→2 LOO: zero-shot / few-shot / full-train | few-shot: 10% of LOO train (537), from the Optuna checkpoint, 15 epochs; full-train: all of LOO train, from scratch, ≤ 100 epochs, patience 20 | few-shot: 10% of LOO val (72); full-train: full LOO val |
 | T1→T2: zero-shot / few-shot (10%, 15 epochs) / full-train (50 epochs) | T2 train (10% = 1,584 for few-shot) | few-shot: 10% of T2 val (216), best epoch 11; full-train: full T2 val, best epoch 40 |
@@ -80,7 +80,7 @@ flowchart TD
 | `m4raw/buildpairs.py` → `m4raw/build_loo_dataset.py` | `processed/` → `processed_loo/` (real 1→2 LOO) |
 | `m4raw/split_info_T1_T2_1to8.txt`, `knee/split_info_knee.txt` | patient lists for each split |
 | `knee/1-8_buildpairs_corrected_single_knee.py` | knee 1→8 pairs |
-| `../experiments/segmentation/` | BraTS slices, noise, fine-tuning and segmentation evaluation (see `experiments/README.md`, section 5) |
+| `experiments/segmentation/` (repository root) | BraTS slices, noise, segmenter training, denoiser fine-tuning and evaluation (see `experiments/README.md`, section 5) |
 | `common/rician_noise.py` | σ estimator and Rician model (reproduces the stored pairs exactly) |
 | `common/intensity_normalization.py` | load-time p99 normalisation and flips |
 

@@ -81,7 +81,7 @@ The 10% subsets are drawn with a fixed seed (42). The test set is the full LOO t
 
 Each mode writes its checkpoint, `summary.txt` and `results.json` to `ROOT/LOO-1to2/results/{zero_shot,few_shot,full_train}/`.
 
-## 3. T1 → T2 transfer
+## 3. T1 → T2 transfer (Table 6)
 
 ```bash
 python experiments/t1_to_t2/run_t2_zs_fs.py       # zero-shot + few-shot (10% train/val, 15 epochs)
@@ -90,7 +90,7 @@ python experiments/t1_to_t2/run_t2_fulltrain.py   # full T2 training set, 50 epo
 
 Data: `1-8_T2_pairs_corrected_single` (built by `preprocessing/`). `T1_CKPT` is the PraFormer T1 checkpoint used for all transfer runs (its training settings are in `configs/praformer_t1_presearch.json`). Settings are under `t1_to_t2` in `configs/transfer.json`.
 
-## 4. Brain → knee transfer (fastMRI)
+## 4. Brain → knee transfer, fastMRI (Table 5)
 
 ```bash
 python experiments/knee/run_knee_cross_organ.py   # zero-shot + few-shot (10% train/val, 15 epochs)
@@ -98,7 +98,7 @@ python experiments/knee/run_knee_cross_organ.py   # zero-shot + few-shot (10% tr
 
 Data: knee pairs built by `preprocessing/` from fastMRI multicoil knee, split by patient (364 patients; 255 / 38 / 71). The fastMRI data must be obtained from fastMRI under its own license. Settings are under `knee` in `configs/transfer.json`.
 
-## 5. BraTS T1ce downstream segmentation
+## 5. BraTS T1ce downstream segmentation (Table 4)
 
 ```bash
 # 1) train the SegResNet segmenter on clean T1ce (it is then frozen)

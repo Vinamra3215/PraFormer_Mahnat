@@ -34,7 +34,6 @@ class Config:
     SWT_LEVEL = 1
     NUM_TRANSFORMER_BLOCKS = 4
     MID_DIM = 96
-    DROPOUT = 0.1
 
     # ── Loss Weights ──────────────────────────────────────────────────────────
     IMAGE_L1_WEIGHT = 1.0
