@@ -1,6 +1,6 @@
 # Experiment scripts
 
-These are the scripts that produced the results in the paper, copied as they were run. The settings for each run are in [`../configs/`](../configs/). Data preparation is described in [`../Dataset.md`](../Dataset.md) and [`../preprocessing/`](../preprocessing/).
+These are the scripts for the experiments in the paper. The settings for each run are in [`../configs/`](../configs/). Data preparation is described in [`../Dataset.md`](../Dataset.md) and [`../preprocessing/`](../preprocessing/).
 
 ## Before running
 

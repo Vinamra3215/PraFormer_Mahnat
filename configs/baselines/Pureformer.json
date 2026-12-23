@@ -47,7 +47,6 @@
       8
     ]
   },
-  "selected_hyperparameters_note": "hyperparameters selected by the earlier search; to be replaced by the output of the 24-trial search (best_hp.json / optuna_trials.json) after re-running",
   "final_training": {
     "max_epochs": 50,
     "early_stopping": {

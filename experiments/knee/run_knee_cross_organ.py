@@ -39,7 +39,7 @@ class Cfg:
     BASE_DIR = MODEL_SRC; DATA_ROOT = KNEE_DATA; OUTPUT_ROOT = OUTPUT_ROOT
     CHECKPOINT_DIR = OUTPUT_ROOT; VISUALIZATION_DIR = OUTPUT_ROOT
     DEVICE = str(device); BATCH_SIZE = 2
-    LEARNING_RATE = 2e-4 * 0.1  # Original LR=2e-4, scaled 0.1x for cross-organ
+    LEARNING_RATE = 2e-4 * 0.1  # 0.1x the base learning rate (2e-4) for cross-organ fine-tuning
     NUM_EPOCHS = 15; IN_CHANNELS = 1; NUM_GPUS = 1; SWT_LEVEL = 1
     NUM_TRANSFORMER_BLOCKS = 4; MID_DIM = 96
     DROPOUT = 0.1
@@ -269,7 +269,7 @@ def main():
     print("  [1/2] ZERO-SHOT: T1 Brain → Knee (no training)")
     print(f"{'='*70}", flush=True)
 
-    # Zero-shot already done, skip to few-shot
+    # Skip zero-shot if its results already exist in OUTPUT_ROOT
     if os.path.exists(os.path.join(OUTPUT_ROOT, "zero-shot", "summary.txt")):
         print("  Zero-shot already completed, skipping...", flush=True)
         n_params = sum(p.numel() for p in HierarchicalRestormer(Cfg).parameters())
@@ -329,11 +329,7 @@ def main():
     ckpt = torch.load(os.path.join(fs_dir, "checkpoints", "best_model.pth"),
                        map_location=device, weights_only=False)
     model.load_state_dict(ckpt["state_dict"])
-    # server-85: the knee test set is copied last; wait for the copy marker, then
-    # (re)build the test loader and check it is complete (20,256 slices).
-    _marker = os.path.join(KNEE_DATA, "TEST_COPY_DONE")
-    while not os.path.exists(_marker):
-        print("  waiting for knee test copy to finish...", flush=True); time.sleep(300)
+    # Final evaluation on the full knee test set (20,256 slices).
     test_ds = PairedDataset(os.path.join(KNEE_DATA, "test"))
     assert len(test_ds) == 20256, f"knee test incomplete: {len(test_ds)}"
     test_loader = DataLoader(test_ds, batch_size=4, shuffle=False, num_workers=4, pin_memory=True)

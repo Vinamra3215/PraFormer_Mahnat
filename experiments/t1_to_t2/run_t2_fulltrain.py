@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T2 Full-Train only -- FP16 AMP (autocast + GradScaler, as in T1 train_final.py) on GPU0 (A6000). Otherwise identical recipe."""
+"""T1 -> T2 transfer: full-train on the full T2 training set (50 epochs, FP16 AMP). Zero-shot and few-shot: run_t2_zs_fs.py."""
 import os, sys, glob, random, time, json
 import numpy as np
 import torch, torch.nn as nn, torch.optim as optim
@@ -106,7 +106,7 @@ def evaluate(model, loader, label):
             "fid":fid.compute().item(),"n_samples":len(psnr_in)}
 
 def main():
-    print("="*70); print("  T2 Full-Train ONLY (zero-shot & few-shot already done)"); print("="*70, flush=True)
+    print("="*70); print("  T1 -> T2 Full-Train (50 epochs)"); print("="*70, flush=True)
     ft_dir = os.path.join(OUTPUT, "full-train"); os.makedirs(os.path.join(ft_dir,"checkpoints"), exist_ok=True)
 
     train_ds = PairedDataset(os.path.join(T2_DATA,"train"), augment=True); val_ds = PairedDataset(os.path.join(T2_DATA,"val"))

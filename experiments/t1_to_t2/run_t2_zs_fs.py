@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Re-run T2 zero-shot and few-shot only (skip full-train)."""
+"""T1 -> T2 transfer: zero-shot and few-shot (10% of T2 train/val, 15 epochs). Full-train: run_t2_fulltrain.py."""
 import os, sys, glob, json, random, numpy as np, torch
 from torch.utils.data import Dataset, DataLoader
 from torch import optim
