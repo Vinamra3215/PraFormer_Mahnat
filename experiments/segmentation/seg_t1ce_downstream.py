@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
 """
-Downstream Segmentation — T1ce
-================================
-Adapted from seg_t1ce_experiment.py (the WORKING original).
-
-Changes from original:
-  - Checkpoint paths updated to New_Results 1-8 HP-tuned models
-  - Added Pureformer + DMID support
-  - Architecture dims match HP-tuned checkpoints (width=48, etc.)
-  - SegResNet already trained — reuses existing checkpoint
-  - Saves to Downstream-finally/
+BraTS 2021 T1ce downstream segmentation, step 2: few-shot fine-tuning of each T1-pretrained
+denoiser on 5% of the T1ce training patients (15 epochs, AdamW lr 5e-5; L1 loss, DMID keeps
+its diffusion noise-prediction MSE). Without a validation split, the epoch with the highest
+mean training PSNR (lowest training loss for DMID) is kept.
+Step 1 (segmenter): train_segresnet.py. Step 3 (evaluation): eval_with_std.py.
 
 Usage:
   python seg_t1ce_downstream.py --gpu 0 --models Ours DMID FSQ_VQVAE
@@ -24,10 +19,7 @@ import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import Dataset, DataLoader
 import nibabel as nib
-import matplotlib; matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 from tqdm import tqdm
-from monai.networks.nets import SegResNet
 from monai.losses import DiceCELoss
 
 MODEL_SRC = "/home/B24CM1068/Vinamra_and_Parneeka/DC/Restormer_SWT"
@@ -37,7 +29,6 @@ if MODEL_SRC not in sys.path:
 
 BRATS_ROOT = "/home/B24CM1068/Vinamra_Parneeka_root/segmentation_dataset_with_ground_truth_masks"
 OUTPUT_ROOT = "/home/B24CM1068/Vinamra_and_Parneeka_New_Results/Downstream-finally"
-SEGRESNET_CKPT = "/home/B24CM1068/Vinamra_Parneeka_root/Generalizations/Segmentation_T1ce/segresnet_ckpt/best_model.pth"
 
 SEED = 42; random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
 LABEL_MAP = {0: 0, 1: 1, 2: 2, 4: 3}
@@ -57,7 +48,7 @@ COMPETING_CKPTS = {
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Helpers (identical to original)
+# Helpers
 # ══════════════════════════════════════════════════════════════════════════════
 def estimate_sigma(img, bg_pct=10):
     th = np.percentile(img, bg_pct)
@@ -113,7 +104,7 @@ def build_model(name, device):
     elif name == "DMID":
         sys.path.insert(0, os.path.join(COMP_SRC, "DMID"))
         from dmid_arch import ConditionalUNet
-        # base_ch=64 (original DMID dims)
+        # base_ch=64 (DMID default dims)
         return ConditionalUNet(in_ch=2, out_ch=1, base_ch=64,
                                ch_mult=(1,2,4,4), num_res_blocks=2, dropout=0.1).to(device)
     elif name == "Restormer":
@@ -169,7 +160,7 @@ def get_dmid_diffusion(device):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Dataset (identical to original)
+# Dataset
 # ══════════════════════════════════════════════════════════════════════════════
 class T1ceSliceDataset(Dataset):
     def __init__(self, patient_dirs, for_seg=False, augment=False):
@@ -225,13 +216,10 @@ class T1ceSliceDataset(Dataset):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Fine-tune denoisers (identical logic to original, with DMID support)
+# Fine-tune denoisers
 # ══════════════════════════════════════════════════════════════════════════════
 def finetune_denoiser(name, ckpt_path, train_ds, device, out_dir, epochs=15):
     ft_ckpt = os.path.join(out_dir, "denoisers", name, "best_model.pth")
-    if os.path.exists(ft_ckpt):
-        print(f"  {name}: checkpoint exists, skipping")
-        return ft_ckpt
     os.makedirs(os.path.dirname(ft_ckpt), exist_ok=True)
 
     model = load_model(name, ckpt_path, device)
@@ -292,109 +280,15 @@ def finetune_denoiser(name, ckpt_path, train_ds, device, out_dir, epochs=15):
 # ══════════════════════════════════════════════════════════════════════════════
 # Evaluate segmentation (identical logic, with DMID inference)
 # ══════════════════════════════════════════════════════════════════════════════
-def evaluate_segmentation(seg_model, denoiser, test_pats, device, name,
-                          diffusion=None):
-    all_dice = []
-    for pd in tqdm(test_pats, desc=f"  Eval {name}", leave=False):
-        pid = os.path.basename(pd)
-        t1ce_path = os.path.join(pd, f"{pid}_t1ce.nii.gz")
-        seg_path = os.path.join(pd, f"{pid}_seg.nii.gz")
-        if not os.path.exists(t1ce_path) or not os.path.exists(seg_path): continue
-        vol = nib.load(t1ce_path).get_fdata().astype(np.float32)
-        seg = nib.load(seg_path).get_fdata().astype(np.float32)
-        p99 = np.percentile(vol, 99) + 1e-8
-
-        for z in range(vol.shape[2]):
-            s = seg[:,:,z]
-            if s.max()==0 or (s>0).sum()/s.size < 0.001: continue
-            sl = center_crop((vol[:,:,z]/p99).clip(0,1))
-            mapped = np.zeros_like(s, dtype=np.int64)
-            for old, new in LABEL_MAP.items(): mapped[s==old] = new
-            mapped = center_crop(mapped)
-
-            sigma = 0.08  # Fixed sigma matching original paper
-            noisy = add_rician(sl, sigma).clip(0,1)
-
-            with torch.no_grad():
-                inp_t = torch.from_numpy(noisy).float().unsqueeze(0).unsqueeze(0).to(device)
-                if denoiser is not None:
-                    with torch.amp.autocast('cuda'):
-                        if diffusion is not None:
-                            # DMID: DDIM sampling
-                            denoised = diffusion.ddim_sample(
-                                denoiser, cond=inp_t, shape=inp_t.shape, steps=50)
-                        else:
-                            denoised = denoiser(inp_t)
-                            if isinstance(denoised, tuple): denoised = denoised[0]
-                        denoised = denoised.float().clamp(0,1)
-                else:
-                    denoised = torch.from_numpy(sl).float().unsqueeze(0).unsqueeze(0).to(device)
-                pred = seg_model(denoised.float()).argmax(dim=1)[0]
-                gt = torch.from_numpy(mapped).long().to(device)
-                dice = []
-                for c in range(1, NUM_CLASSES):
-                    pc, gc = (pred==c).float(), (gt==c).float()
-                    dice.append((2*(pc*gc).sum()/(pc.sum()+gc.sum()+1e-8)).item())
-                all_dice.append(dice)
-
-    arr = np.array(all_dice)
-    return {"NCR": np.mean(arr[:,0]), "ED": np.mean(arr[:,1]), "ET": np.mean(arr[:,2]),
-            "Mean": np.mean(arr), "n": len(arr)}
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Noisy baseline (needed for recovery rate)
-# ══════════════════════════════════════════════════════════════════════════════
-def evaluate_noisy_baseline(seg_model, test_pats, device):
-    """Evaluate SegResNet directly on noisy T1ce (no denoising)."""
-    all_dice = []
-    for pd in tqdm(test_pats, desc="  Eval Noisy", leave=False):
-        pid = os.path.basename(pd)
-        t1ce_path = os.path.join(pd, f"{pid}_t1ce.nii.gz")
-        seg_path = os.path.join(pd, f"{pid}_seg.nii.gz")
-        if not os.path.exists(t1ce_path) or not os.path.exists(seg_path): continue
-        vol = nib.load(t1ce_path).get_fdata().astype(np.float32)
-        seg = nib.load(seg_path).get_fdata().astype(np.float32)
-        p99 = np.percentile(vol, 99) + 1e-8
-
-        for z in range(vol.shape[2]):
-            s = seg[:,:,z]
-            if s.max()==0 or (s>0).sum()/s.size < 0.001: continue
-            sl = center_crop((vol[:,:,z]/p99).clip(0,1))
-            mapped = np.zeros_like(s, dtype=np.int64)
-            for old, new in LABEL_MAP.items(): mapped[s==old] = new
-            mapped = center_crop(mapped)
-
-            sigma = 0.08  # Fixed sigma matching original paper
-            noisy = add_rician(sl, sigma).clip(0,1)
-
-            with torch.no_grad():
-                inp_t = torch.from_numpy(noisy).float().unsqueeze(0).unsqueeze(0).to(device)
-                pred = seg_model(inp_t).argmax(dim=1)[0]
-                gt = torch.from_numpy(mapped).long().to(device)
-                dice = []
-                for c in range(1, NUM_CLASSES):
-                    pc, gc = (pred==c).float(), (gt==c).float()
-                    dice.append((2*(pc*gc).sum()/(pc.sum()+gc.sum()+1e-8)).item())
-                all_dice.append(dice)
-
-    arr = np.array(all_dice)
-    return {"NCR": np.mean(arr[:,0]), "ED": np.mean(arr[:,1]), "ET": np.mean(arr[:,2]),
-            "Mean": np.mean(arr), "n": len(arr)}
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Main
-# ══════════════════════════════════════════════════════════════════════════════
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--models", nargs="+", required=True,
                         choices=["Ours","DMID","FSQ_VQVAE","NAFNet","Restormer","Pureformer","DnCNN","MWCNN"])
-    parser.add_argument("--ft_pct", type=float, default=0.10,
-                        help="Fraction of train patients for fine-tuning (default: 0.10)")
-    parser.add_argument("--ft_epochs", type=int, default=20,
-                        help="Number of fine-tuning epochs (default: 20)")
+    parser.add_argument("--ft_pct", type=float, default=0.05,
+                        help="Fraction of train patients for fine-tuning (default: 0.05)")
+    parser.add_argument("--ft_epochs", type=int, default=15,
+                        help="Number of fine-tuning epochs (default: 15)")
     args = parser.parse_args()
 
     os.environ["CUDA_VISIBLE_DEVICES"] = str(args.gpu)
@@ -402,13 +296,13 @@ def main():
     os.makedirs(OUTPUT_ROOT, exist_ok=True)
 
     print("="*65, flush=True)
-    print("T1ce DOWNSTREAM SEGMENTATION (New Results, 1-8)", flush=True)
+    print("T1ce downstream segmentation: denoiser fine-tuning", flush=True)
     print(f"Models: {args.models}", flush=True)
     print(f"GPU: {args.gpu}", flush=True)
     print(f"Output: {OUTPUT_ROOT}", flush=True)
     print("="*65, flush=True)
 
-    # Split patients (same seed/split as original)
+    # Patient-level 70/10/20 split (seed 42), identical in all segmentation scripts
     all_patients = sorted(glob.glob(os.path.join(BRATS_ROOT, "BraTS2021_*")))
     random.shuffle(all_patients)
     n = len(all_patients)
@@ -420,22 +314,9 @@ def main():
     ft_train_pats = train_pats[:max(1, int(len(train_pats)*args.ft_pct))]
     print(f"Fine-tune ({args.ft_pct*100:.0f}%): Train={len(ft_train_pats)}")
 
-    # ── Phase 1: Load frozen SegResNet ────────────────────────────────────────
+    # ── Fine-tune denoisers ──────────────────────────────────────────
     print("\n" + "="*65)
-    print("PHASE 1: Loading pre-trained SegResNet")
-    print("="*65)
-    seg_model = SegResNet(spatial_dims=2, in_channels=1, out_channels=NUM_CLASSES,
-                          init_filters=48, blocks_down=(1,2,2,4), blocks_up=(1,1,1),
-                          dropout_prob=0.2).to(device)
-    ckpt = torch.load(SEGRESNET_CKPT, map_location=device, weights_only=False)
-    seg_model.load_state_dict(ckpt["state_dict"])
-    seg_model.eval()
-    for p in seg_model.parameters(): p.requires_grad = False
-    print(f"SegResNet loaded (epoch {ckpt['epoch']}, Dice={ckpt['best_dice']:.4f})")
-
-    # ── Phase 2: Fine-tune denoisers ──────────────────────────────────────────
-    print("\n" + "="*65)
-    print(f"PHASE 2: Fine-tuning denoisers on T1ce ({args.ft_pct*100:.0f}% data, {args.ft_epochs} epochs)")
+    print(f"Fine-tuning denoisers on T1ce ({args.ft_pct*100:.0f}% data, {args.ft_epochs} epochs)")
     print("="*65)
     ft_ds = T1ceSliceDataset(ft_train_pats, for_seg=False, augment=True)
 
@@ -448,7 +329,7 @@ def main():
 
     for name, ckpt_path in all_ckpts.items():
         print(f"\nFine-tuning {name}...", flush=True)
-        if name in ("DnCNN", "MWCNN"):   # fine-tuned in a separate run, each starting from the seed
+        if name in ("DnCNN", "MWCNN"):   # DnCNN and MWCNN each start from a freshly seeded RNG
             random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
         try:
             finetune_denoiser(name, ckpt_path, ft_ds, device, OUTPUT_ROOT, epochs=args.ft_epochs)
@@ -456,91 +337,8 @@ def main():
             print(f"  ERROR: {name} failed: {e}")
             import traceback; traceback.print_exc()
 
-    # ── Phase 3: Evaluate ─────────────────────────────────────────────────────
-    print("\n" + "="*65)
-    print("PHASE 3: Evaluating all models")
+    print(f"\nFine-tuned checkpoints: {os.path.join(OUTPUT_ROOT, 'denoisers')}")
     print("="*65)
-
-    results = {}
-
-    # Clean + Noisy baselines (compute once, save for reuse)
-    baseline_file = os.path.join(OUTPUT_ROOT, "baselines.npz")
-    if os.path.exists(baseline_file):
-        bl = dict(np.load(baseline_file, allow_pickle=True))
-        results["Clean"] = bl["clean"].item()
-        results["Noisy"] = bl["noisy"].item()
-        print(f"  Loaded baselines: Clean={results['Clean']['Mean']:.4f}, Noisy={results['Noisy']['Mean']:.4f}")
-    else:
-        print("\n1. Clean T1ce (baseline)...")
-        results["Clean"] = evaluate_segmentation(seg_model, None, test_pats, device, "Clean")
-        print(f"   Clean Dice: {results['Clean']['Mean']:.4f}")
-
-        print("\n2. Noisy T1ce (baseline)...")
-        results["Noisy"] = evaluate_noisy_baseline(seg_model, test_pats, device)
-        print(f"   Noisy Dice: {results['Noisy']['Mean']:.4f}")
-
-        np.savez(baseline_file, clean=results["Clean"], noisy=results["Noisy"])
-
-    # Evaluate each denoiser
-    for name in args.models:
-        ft_ckpt = os.path.join(OUTPUT_ROOT, "denoisers", name, "best_model.pth")
-        if not os.path.exists(ft_ckpt):
-            print(f"\n  {name}: no checkpoint, skipping"); continue
-        print(f"\n  Evaluating {name}...", flush=True)
-        try:
-            denoiser = load_model(name, ft_ckpt, device)
-            diffusion = get_dmid_diffusion(device) if name == "DMID" else None
-            results[name] = evaluate_segmentation(seg_model, denoiser, test_pats, device,
-                                                   name, diffusion=diffusion)
-            print(f"   {name} Dice: {results[name]['Mean']:.4f}")
-            del denoiser; torch.cuda.empty_cache()
-        except Exception as e:
-            print(f"   ERROR: {e}")
-            import traceback; traceback.print_exc()
-
-    # ── Write results (same format as original) ──────────────────────────────
-    res_path = os.path.join(OUTPUT_ROOT, f"results_gpu{args.gpu}.txt")
-    with open(res_path, "w") as f:
-        sigma_str = "sigma=0.08, ~22dB"
-        f.write(f"T1ce Segmentation - Denoiser Comparison ({sigma_str})\n{'='*70}\n\n")
-        f.write(f"{'Method':<15} {'NCR/NET':<10} {'Edema':<10} {'Enhancing':<10} {'Mean':<10} {'Slices':<8}\n")
-        f.write("-"*63 + "\n")
-        for name in ["Clean", "Noisy"] + args.models:
-            if name in results:
-                r = results[name]
-                f.write(f"{name:<15} {r['NCR']:.4f}     {r['ED']:.4f}     "
-                        f"{r['ET']:.4f}     {r['Mean']:.4f}     {r['n']}\n")
-
-        f.write(f"\n{'='*70}\n")
-        if "Clean" in results and "Noisy" in results:
-            c_dice = results["Clean"]["Mean"]
-            n_dice = results["Noisy"]["Mean"]
-            f.write(f"Clean Dice: {c_dice:.4f}\n")
-            f.write(f"Noisy Dice: {n_dice:.4f}\n")
-            f.write(f"Degradation: {c_dice-n_dice:.4f} ({(c_dice-n_dice)/c_dice*100:.1f}%)\n")
-            f.write(f"\nRecovery Rates:\n")
-            for name in args.models:
-                if name in results:
-                    rec = (results[name]['Mean'] - n_dice) / (c_dice - n_dice + 1e-8) * 100
-                    f.write(f"  {name}: {rec:.1f}%\n")
-
-    print(f"\n{'='*65}")
-    print("FINAL RESULTS:")
-    print(f"{'Method':<15} {'Mean Dice':<10}")
-    print("-"*25)
-    for name in ["Clean", "Noisy"] + args.models:
-        if name in results:
-            print(f"{name:<15} {results[name]['Mean']:.4f}")
-    if "Clean" in results and "Noisy" in results:
-        print(f"\nRecovery Rates:")
-        for name in args.models:
-            if name in results:
-                rec = (results[name]['Mean'] - results['Noisy']['Mean']) / \
-                      (results['Clean']['Mean'] - results['Noisy']['Mean'] + 1e-8) * 100
-                print(f"  {name}: {rec:.1f}%")
-    print(f"\nSaved to: {res_path}")
-    print("="*65)
-
 
 if __name__ == "__main__":
     main()

@@ -68,7 +68,7 @@ from model.full_model import HierarchicalRestormer
 from dwt_utils import SWTProcessor
 from losses import AdaptiveBandLoss
 
-# Create a config object matching the original Config class
+# Create a config object matching config.Config
 class Config:
     BASE_DIR = MODEL_SRC
     DATA_ROOT = DATA_ROOT

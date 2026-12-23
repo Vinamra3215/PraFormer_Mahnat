@@ -19,7 +19,7 @@ device = torch.device("cuda")
 sys.path.insert(0, MODEL_SRC)
 from model.full_model import HierarchicalRestormer
 
-# ── Original train_final.py hyperparameters ───────────────────────────────────
+# ── Model and transfer hyperparameters ───────────────────────────────────
 WEIGHT_DECAY = 1e-4
 
 class Cfg:

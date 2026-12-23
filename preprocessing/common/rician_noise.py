@@ -4,7 +4,7 @@ Synthetic Rician noise generation used to build every 1-NSA -> 8-NSA dataset
 
 The functions below are copied unchanged from the dataset builders
 (m4raw/1-8_buildpairs_corrected_single.py, m4raw/1-8_buildpairs_T2_corrected_single.py,
-m4raw/regenerate_val_test.py, knee/1-8_buildpairs_corrected_single_knee.py), so the
+m4raw/build_val_test.py, knee/1-8_buildpairs_corrected_single_knee.py), so the
 datasets on disk can be reproduced with this module. `make_nsa_pairs` is the
 per-slice loop body of `process_patient_train` in those builders.
 

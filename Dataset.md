@@ -75,8 +75,8 @@ flowchart TD
 
 | File | Produces |
 |---|---|
-| `m4raw/1-8_buildpairs_corrected_single.py`, `m4raw/regenerate_val_test.py` | T1 1→8 pairs (train, then val/test) |
-| `m4raw/1-8_buildpairs_T2_corrected_single.py`, `m4raw/regenerate_T2_val_test.py` | T2 1→8 pairs |
+| `m4raw/1-8_buildpairs_corrected_single.py`, `m4raw/build_val_test.py` | T1 1→8 pairs (train, then val/test) |
+| `m4raw/1-8_buildpairs_T2_corrected_single.py`, `m4raw/build_T2_val_test.py` | T2 1→8 pairs (train, then val/test) |
 | `m4raw/buildpairs.py` → `m4raw/build_loo_dataset.py` | `processed/` → `processed_loo/` (real 1→2 LOO) |
 | `m4raw/split_info_T1_T2_1to8.txt`, `knee/split_info_knee.txt` | patient lists for each split |
 | `knee/1-8_buildpairs_corrected_single_knee.py` | knee 1→8 pairs |

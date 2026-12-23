@@ -15,7 +15,7 @@ device = torch.device("cuda")
 sys.path.insert(0, MODEL_SRC)
 from model.full_model import HierarchicalRestormer
 
-# Original hyperparameters
+# Transfer hyperparameters
 DROPOUT = 0.1; L1_W = 1.0; SSIM_W = 0.4; LPIPS_W = 0.05; EDGE_W = 0.15
 LR = 2e-4; WD = 1e-4
 

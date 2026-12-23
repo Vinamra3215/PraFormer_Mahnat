@@ -1,8 +1,9 @@
 """
 Load-time intensity normalisation and augmentation applied to every paired
 (.npz with keys 'input'/'target') dataset by the training and evaluation scripts
-(train_final.py, run_loo_all.py, Re-evaluation/re_evaluate_all.py,
-T2-Results/*.py, Knee-Results/run_knee_cross_organ.py).
+(dataset.py / train.py / evaluate.py, experiments/t1_synthetic/train_final.py,
+experiments/real_loo_1to2/run_loo_optuna.py, experiments/t1_to_t2/*.py,
+experiments/knee/run_knee_cross_organ.py).
 
 The .npz files store raw RSS magnitudes (float32, scanner units); no
 normalisation happens at dataset-build time.
@@ -24,8 +25,8 @@ def normalize_pair(inp, tgt):
 
 
 def augment_pair(inp_n, tgt_n):
-    """Training-time augmentation used by train_final.py and run_loo_all.py
-    (the T2 and knee transfer scripts use no augmentation):
+    """Training-time augmentation used by every training script (train.py, train_final.py,
+    run_loo_optuna.py and the T2 and knee transfer scripts):
     independent random horizontal and vertical flips, each with p = 0.5,
     applied identically to input and target."""
     if random.random() > 0.5:

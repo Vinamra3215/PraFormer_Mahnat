@@ -53,12 +53,12 @@ VIS_EVERY  = 5
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SWT Processor (from original codebase)
+# SWT Processor (dwt_utils.py)
 # ══════════════════════════════════════════════════════════════════════════════
 from dwt_utils import SWTProcessor
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Original loss (imported directly)
+# PraFormer loss (losses.py, imported directly)
 # ══════════════════════════════════════════════════════════════════════════════
 from losses import AdaptiveBandLoss
 from edge_loss import SobelEdgeLoss
@@ -352,7 +352,7 @@ def evaluate_full(model, loader, psnr_fn, ssim_fn, lpips_fn, fid_fn, split_name=
         i_n = (inp_phys/mx).clamp(0,1)
         t_n = (tgt_phys/mx).clamp(0,1)
 
-        # FID (uint8 like original)
+        # FID on uint8 images (as in evaluate.py)
         o_uint8 = (o_n.repeat(1,3,1,1).clamp(0,1)*255).to(torch.uint8)
         t_uint8 = (t_n.repeat(1,3,1,1).clamp(0,1)*255).to(torch.uint8)
         fid_fn.update(t_uint8, real=True)
@@ -431,7 +431,7 @@ def main():
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Model params: {n_params:,} ({n_params/1e6:.2f}M)")
 
-    # Datasets (with augmentation like original)
+    # Datasets (training flips as in dataset.py)
     train_ds = MRIDataset('train')
     val_ds   = MRIDataset('val')
     test_ds  = MRIDataset('test')
@@ -447,7 +447,7 @@ def main():
     else:
         criterion = ImageOnlyLoss(cfg)
 
-    # Metrics (IDENTICAL to original)
+    # Metrics (same protocol as evaluate.py)
     psnr_fn = PeakSignalNoiseRatio(data_range=1.0).to(device)
     ssim_fn = StructuralSimilarityIndexMeasure(data_range=1.0).to(device)
     lpips_fn = lpips_lib.LPIPS(net="alex", verbose=False).to(device)

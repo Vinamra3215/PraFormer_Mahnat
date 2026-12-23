@@ -8,7 +8,7 @@ using the Optuna-tuned synthetic 1->8 checkpoint (best epoch 65).
   ft : from scratch (random init, NOT the 1->8 checkpoint); 100% LOO train, full LOO val;
        up to 100 epochs, early stopping patience 20 on val PSNR (monitored from epoch 1)
 All settings use the Optuna-tuned loss weights / weight decay / grad accumulation of the
-1->8 model. Evaluation = identical to run_loo_all.py (target-p99 [0,1], torchmetrics
+1->8 model. Evaluation = identical to evaluate.py (target-p99 [0,1], torchmetrics
 SSIM, AlexNet LPIPS on [-1,1], uint8 FID) on the full LOO test split (1,488 slices).
 Usage: python run_loo_optuna.py --mode {zs,fs,ft} --gpu N
 """

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Re-evaluate ALL downstream segmentation methods and compute both MEAN and STD
-of per-slice Dice scores.
+BraTS 2021 T1ce downstream segmentation, step 3: evaluate the frozen SegResNet on the
+target, noisy (Rician, per-slice sigma) and denoised test slices of every method, and report
+the mean and std of the per-slice Dice scores (Table 4).
 
 Saves:
   - per_slice_dice/  : .npy arrays with per-slice [NCR, ED, ET] Dice for each method
@@ -288,7 +289,7 @@ def main():
     print(f"GPU: {args.gpu}", flush=True)
     print("=" * 70, flush=True)
 
-    # ── Split (same seed as original) ─────────────────────────────────────────
+    # ── Patient-level 70/10/20 split (seed 42), identical in all segmentation scripts
     all_patients = sorted(glob.glob(os.path.join(BRATS_ROOT, "BraTS2021_*")))
     random.shuffle(all_patients)
     n = len(all_patients)
@@ -315,41 +316,36 @@ def main():
     for method in methods_order:
         npy_path = os.path.join(save_dir, f"{method}.npy")
 
-        # Check if already computed
-        if os.path.exists(npy_path):
-            print(f"\n  {method}: Loading cached per-slice dice from {npy_path}")
-            arr = np.load(npy_path)
+        print(f"\n{'='*50}")
+        print(f"  Evaluating: {method}")
+        print(f"{'='*50}", flush=True)
+
+        if method in ("DnCNN", "MWCNN", "BM3D"):   # each starts from a freshly seeded RNG
+            np.random.seed(SEED)
+
+        if method == "Clean":
+            arr = evaluate_method(seg_model, None, test_pats, device, method, mode="clean")
+        elif method == "BM3D":
+            from multiprocessing import get_context
+            with get_context("fork").Pool(args.workers) as pool:
+                arr = evaluate_bm3d(seg_model, test_pats, device, pool)
+        elif method == "Noisy":
+            arr = evaluate_method(seg_model, None, test_pats, device, method, mode="noisy")
         else:
-            print(f"\n{'='*50}")
-            print(f"  Evaluating: {method}")
-            print(f"{'='*50}", flush=True)
+            ckpt_path = OUR_CKPT_FT if method == "Ours" else COMPETING_CKPTS_FT.get(method)
+            if ckpt_path is None or not os.path.exists(ckpt_path):
+                print(f"  SKIP {method}: no checkpoint at {ckpt_path}")
+                continue
+            denoiser = load_model(method, ckpt_path, device)
+            diffusion = get_dmid_diffusion(device) if method == "DMID" else None
+            arr = evaluate_method(seg_model, denoiser, test_pats, device, method,
+                                  diffusion=diffusion, mode="denoised")
+            del denoiser
+            torch.cuda.empty_cache()
 
-            if method in ("DnCNN", "MWCNN", "BM3D"):   # evaluated in a separate run, each starting from the seed
-                np.random.seed(SEED)
-
-            if method == "Clean":
-                arr = evaluate_method(seg_model, None, test_pats, device, method, mode="clean")
-            elif method == "BM3D":
-                from multiprocessing import get_context
-                with get_context("fork").Pool(args.workers) as pool:
-                    arr = evaluate_bm3d(seg_model, test_pats, device, pool)
-            elif method == "Noisy":
-                arr = evaluate_method(seg_model, None, test_pats, device, method, mode="noisy")
-            else:
-                ckpt_path = OUR_CKPT_FT if method == "Ours" else COMPETING_CKPTS_FT.get(method)
-                if ckpt_path is None or not os.path.exists(ckpt_path):
-                    print(f"  SKIP {method}: no checkpoint at {ckpt_path}")
-                    continue
-                denoiser = load_model(method, ckpt_path, device)
-                diffusion = get_dmid_diffusion(device) if method == "DMID" else None
-                arr = evaluate_method(seg_model, denoiser, test_pats, device, method,
-                                      diffusion=diffusion, mode="denoised")
-                del denoiser
-                torch.cuda.empty_cache()
-
-            # Save per-slice array
-            np.save(npy_path, arr)
-            print(f"  Saved {arr.shape[0]} per-slice Dice to {npy_path}")
+        # Save per-slice array
+        np.save(npy_path, arr)
+        print(f"  Saved {arr.shape[0]} per-slice Dice to {npy_path}")
 
         stats = compute_stats(arr)
         all_results[method] = stats

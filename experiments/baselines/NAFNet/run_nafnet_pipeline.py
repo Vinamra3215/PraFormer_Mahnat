@@ -223,14 +223,9 @@ def main():
     # PHASE 1: BASELINE
     baseline_hp = {"lr": 2e-4, "batch_size": 4, "width": 32, "middle_blk_num": 1, "weight_decay": 1e-4, "enc_blk_nums": [2,2,4,8], "dec_blk_nums": [2,2,2,2]}
     baseline_file = os.path.join(HP_DIR, "baseline_results.json")
-    if os.path.exists(baseline_file):
-        print(f"\n  PHASE 1: Baseline already exists — loading", flush=True)
-        with open(baseline_file) as f: bl = json.load(f)
-        baseline_psnr = bl["best_val_psnr"]; baseline_metrics = bl["metrics"]
-    else:
-        print(f"\n{'='*70}\n  PHASE 1: Baseline (default HP)\n{'='*70}", flush=True)
-        baseline_psnr, baseline_metrics = run_trial(baseline_hp, tune_loader, val_loader, psnr_fn, ssim_fn, lpips_fn, label="BASELINE")
-        with open(baseline_file, "w") as f: json.dump({"hyperparameters": baseline_hp, "metrics": baseline_metrics, "best_val_psnr": baseline_psnr}, f, indent=2, default=str)
+    print(f"\n{'='*70}\n  PHASE 1: Baseline (default HP)\n{'='*70}", flush=True)
+    baseline_psnr, baseline_metrics = run_trial(baseline_hp, tune_loader, val_loader, psnr_fn, ssim_fn, lpips_fn, label="BASELINE")
+    with open(baseline_file, "w") as f: json.dump({"hyperparameters": baseline_hp, "metrics": baseline_metrics, "best_val_psnr": baseline_psnr}, f, indent=2, default=str)
     print(f"\n  BASELINE: PSNR={baseline_psnr:.4f}  SSIM={baseline_metrics.get('ssim',0):.4f}  LPIPS={baseline_metrics.get('lpips',0):.4f}", flush=True)
 
     # PHASE 2: OPTUNA

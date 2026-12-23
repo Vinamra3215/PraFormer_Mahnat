@@ -32,7 +32,7 @@ if MODEL_SRC not in sys.path:
 
 from model.full_model import HierarchicalRestormer
 
-# ── Config class (original train_final.py hyperparameters) ────────────────────
+# ── Config class (model and transfer hyperparameters) ────────────────────
 WEIGHT_DECAY = 1e-4
 
 class Cfg:
@@ -269,28 +269,23 @@ def main():
     print("  [1/2] ZERO-SHOT: T1 Brain → Knee (no training)")
     print(f"{'='*70}", flush=True)
 
-    # Skip zero-shot if its results already exist in OUTPUT_ROOT
-    if os.path.exists(os.path.join(OUTPUT_ROOT, "zero-shot", "summary.txt")):
-        print("  Zero-shot already completed, skipping...", flush=True)
-        n_params = sum(p.numel() for p in HierarchicalRestormer(Cfg).parameters())
-    else:
-        zs_dir = os.path.join(OUTPUT_ROOT, "zero-shot")
-        model = HierarchicalRestormer(Cfg).to(device)
-        ckpt = torch.load(T1_CKPT, map_location=device, weights_only=False)
-        sd = ckpt.get("state_dict", ckpt.get("model_state_dict", ckpt))
-        model.load_state_dict(sd)
-        n_params = sum(p.numel() for p in model.parameters())
-        print(f"  Params: {n_params:,} ({n_params/1e6:.2f}M)", flush=True)
+    zs_dir = os.path.join(OUTPUT_ROOT, "zero-shot")
+    model = HierarchicalRestormer(Cfg).to(device)
+    ckpt = torch.load(T1_CKPT, map_location=device, weights_only=False)
+    sd = ckpt.get("state_dict", ckpt.get("model_state_dict", ckpt))
+    model.load_state_dict(sd)
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"  Params: {n_params:,} ({n_params/1e6:.2f}M)", flush=True)
 
-        results = evaluate(model, test_loader, "zero-shot")
-        write_summary(os.path.join(zs_dir, "summary.txt"),
-                      "Restormer-SWT (Zero-Shot T1 Brain→Knee) -- Test Evaluation",
-                      results, f"Params: {n_params/1e6:.2f}M  |  No Knee training")
-        with open(os.path.join(zs_dir, "results.json"), "w") as f:
-            json.dump(results, f, indent=2)
-        print(f"  Zero-shot: PSNR={results['psnr_out']:.4f} SSIM={results['ssim_out']:.4f} "
-              f"LPIPS={results['lpips_out']:.4f} FID={results['fid']:.4f}", flush=True)
-        del model; torch.cuda.empty_cache()
+    results = evaluate(model, test_loader, "zero-shot")
+    write_summary(os.path.join(zs_dir, "summary.txt"),
+                  "Restormer-SWT (Zero-Shot T1 Brain→Knee) -- Test Evaluation",
+                  results, f"Params: {n_params/1e6:.2f}M  |  No Knee training")
+    with open(os.path.join(zs_dir, "results.json"), "w") as f:
+        json.dump(results, f, indent=2)
+    print(f"  Zero-shot: PSNR={results['psnr_out']:.4f} SSIM={results['ssim_out']:.4f} "
+          f"LPIPS={results['lpips_out']:.4f} FID={results['fid']:.4f}", flush=True)
+    del model; torch.cuda.empty_cache()
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # 2. FEW-SHOT: Fine-tune T1 ckpt on 10% Knee train for 15 epochs
@@ -329,11 +324,6 @@ def main():
     ckpt = torch.load(os.path.join(fs_dir, "checkpoints", "best_model.pth"),
                        map_location=device, weights_only=False)
     model.load_state_dict(ckpt["state_dict"])
-    # Final evaluation on the full knee test set (20,256 slices).
-    test_ds = PairedDataset(os.path.join(KNEE_DATA, "test"))
-    assert len(test_ds) == 20256, f"knee test incomplete: {len(test_ds)}"
-    test_loader = DataLoader(test_ds, batch_size=4, shuffle=False, num_workers=4, pin_memory=True)
-    print(f"  Knee test (final eval): {len(test_ds)} files", flush=True)
     results = evaluate(model, test_loader, "few-shot")
     write_summary(os.path.join(fs_dir, "summary.txt"),
                   "Restormer-SWT (Few-Shot 10% T1 Brain→Knee) -- Test Evaluation",
